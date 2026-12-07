@@ -37,7 +37,7 @@ build_plugin_arch() {
     local defs="-DWIN_ENV=1 -DWIN_PLATFORM=1 -DWIN32=1 -DWINDOWS=1 -DPLUGIN=1 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DREMEDIATE_VERSION=\"$VERSION\""
     local inc="-isystem third_party/case-shim/$arch -isystem $SDK/API -isystem $SDK/SDK -isystem $WV2/include -Icore/include"
     local cflags="-O2 -g0 -fno-strict-aliasing -Wno-unknown-pragmas -Wno-attributes"
-    "$triple-gcc-posix" $defs $inc $cflags -w -c "$SDK/API/PIMain.c" -o "$out/PIMain.o"
+    "$triple-gcc-posix" $defs -DPDMETADATA_HFT=1 -DPDMetadataHFT_VERSION_6=0x00060000 $inc $cflags -w -c "$SDK/API/PIMain.c" -o "$out/PIMain.o"
     local objs=("$out/PIMain.o")
     for src in plugin/src/*.cpp core/src/*.cpp; do
         local obj="$out/$(basename "${src%.cpp}").o"

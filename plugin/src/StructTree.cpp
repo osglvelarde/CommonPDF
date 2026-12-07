@@ -115,13 +115,16 @@ void StructTree::attach(AVDoc avDoc) {
     detach();
     if (!avDoc) return;
     PDDoc pd = nullptr;
-    CosDoc cd = nullptr;
-    if (guarded([&] {
-            pd = AVDocGetPDDoc(avDoc);
-            cd = PDDocGetCosDoc(pd);
-        }))
-        return;
+    if (guarded([&] { pd = AVDocGetPDDoc(avDoc); })) return;
+    attachPD(pd);
     avDoc_ = avDoc;
+}
+
+void StructTree::attachPD(PDDoc pd) {
+    detach();
+    if (!pd) return;
+    CosDoc cd = nullptr;
+    if (guarded([&] { cd = PDDocGetCosDoc(pd); })) return;
     pdDoc_ = pd;
     cosDoc_ = cd;
     ASBool has = false;
@@ -199,6 +202,12 @@ std::string StructTree::readText(PDSElement el, const char* field) {
     guarded([&] { known = CosDictKnown(el, key); });
     if (!known) return std::string();
 
+    if (key == a.e) {
+        CosObj v = CosNewNull();
+        guarded([&] { v = CosDictGet(el, key); });
+        return cosText(v);
+    }
+
     if (key == a.lang) {
         ASInt32 n = 0;
         guarded([&] { n = PDSElementGetLanguage(el, nullptr); });
@@ -254,12 +263,14 @@ void StructTree::writeElement(json::Writer& out, PDSElement el, int depth) {
     out.key("t").value(typeName ? typeName : "");
     std::string mapped = mappedType(type);
     if (!mapped.empty()) out.key("s").value(mapped);
-    const std::pair<const char*, ASAtom> fields[] = {{"alt", a.alt}, {"act", a.actualText}, {"ttl", a.t}, {"lang", a.lang}};
+    const std::pair<const char*, ASAtom> fields[] = {
+        {"alt", a.alt}, {"act", a.actualText}, {"ttl", a.t}, {"lang", a.lang}, {"e", a.e}};
     for (const auto& [name, key] : fields) {
         ASBool known = false;
         guarded([&] { known = CosDictKnown(el, key); });
         if (known) out.key(name).value(readText(el, name));
     }
+    writeTableAttrs(out, el);
 
     int mcCount = 0, objCount = 0;
     ASInt32 firstPage = -1;
@@ -377,11 +388,14 @@ bool StructTree::setText(CosID id, const std::string& field, const std::string& 
     PDSElement el;
     if (!resolve(id, el)) { err = "Tag not found"; return false; }
     ASAtom key = field == "alt" ? a.alt : field == "act" ? a.actualText : field == "ttl" ? a.t
-               : field == "lang" ? a.lang : ASAtomNull;
+               : field == "lang" ? a.lang : field == "e" ? a.e : ASAtomNull;
     if (key == ASAtomNull) { err = "Unknown field " + field; return false; }
 
     ASInt32 e = 0;
-    if (utf8.empty()) {
+    if (!utf8.empty() && key == a.e) {
+        CosObj str = makeCosText(utf8);
+        e = guarded([&] { CosDictPut(el, key, str); });
+    } else if (utf8.empty()) {
         e = guarded([&] { if (CosDictKnown(el, key)) CosDictRemove(el, key); });
     } else if (key == a.lang) {
         const ASUns8* bytes = reinterpret_cast<const ASUns8*>(utf8.data());
