@@ -16,7 +16,7 @@ function setup() {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function findByText(engine: Engine, host: DemoHost, text: string): number {
-  for (const [id, box] of host.state.boxes) if (box.text === text && engine.state.idx.byId.has(id)) return id;
+  for (const box of host.state.boxes) if (box.text === text && engine.state.idx.byId.has(box.owner)) return box.owner;
   throw new Error(`no node with text ${text}`);
 }
 

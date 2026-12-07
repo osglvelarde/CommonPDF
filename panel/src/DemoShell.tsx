@@ -1,13 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Engine } from "./engine";
 import { chordFromEvent } from "./keymap";
-import type { DemoHost } from "./mockHost";
+import { DEMO_PAGE_H, DEMO_PAGE_W, type DemoHost } from "./mockHost";
 import { indexTree, type TagNode } from "./model";
 import { Panel } from "./Panel";
 
 const SCALE = 0.62;
-const PAGE_W = 612;
-const PAGE_H = 660;
 
 function subtreeIds(tree: TagNode[], id: number): Set<number> {
   const idx = indexTree(tree);
@@ -38,7 +36,9 @@ export function DemoShell({ engine, host }: { engine: Engine; host: DemoHost }) 
   }, [host]);
 
   const highlighted = hs.selected ? subtreeIds(hs.tree, hs.selected) : new Set<number>();
+  const contentHl = new Set(hs.contentHl);
   const pages = [0, 1];
+  const labelled = new Set<number>();
 
   return (
     <div className="demo">
@@ -51,6 +51,11 @@ export function DemoShell({ engine, host }: { engine: Engine; host: DemoHost }) 
           <span className="menu">Window</span>
           <span className="menu active">Remediate</span>
           <span className="menu">Help</span>
+          {hs.lastOpened && (
+            <span className="opened" data-testid="opened-file" title={hs.lastOpened}>
+              Opened in browser: {hs.lastOpened.split("\\").pop()}
+            </span>
+          )}
         </div>
         <div
           ref={pageRef}
@@ -67,22 +72,39 @@ export function DemoShell({ engine, host }: { engine: Engine; host: DemoHost }) 
         >
           {hs.tagMode && <div className="tagmode-banner">Tag Mode · keys tag the selection · Esc to leave</div>}
           {pages.map((pg) => (
-            <div key={pg} className="page" style={{ width: PAGE_W * SCALE, height: PAGE_H * SCALE }}>
-              {[...hs.boxes.entries()]
-                .filter(([, b]) => b.page === pg)
-                .map(([id, b]) => (
-                  <div
-                    key={id}
-                    className={`box ${b.kind}${highlighted.has(id) ? " hl" : ""}`}
-                    style={{ left: b.x * SCALE, top: b.y * SCALE, width: b.w * SCALE, height: b.h * SCALE }}
-                    onMouseDown={(e) => {
-                      if (host.pageClick(id)) e.preventDefault();
-                      pageRef.current?.focus();
-                    }}
-                  >
-                    {b.kind === "image" ? <span className="img-label">{b.text}</span> : b.text}
-                  </div>
-                ))}
+            <div key={pg} className="page" style={{ width: DEMO_PAGE_W * SCALE, height: DEMO_PAGE_H * SCALE }} data-testid={`page-${pg}`}>
+              {hs.boxes
+                .filter((b) => b.page === pg)
+                .map((b) => {
+                  const mark = b.owner && !b.artifact && !labelled.has(b.owner) ? hs.marks.get(b.owner) : undefined;
+                  if (mark !== undefined) labelled.add(b.owner);
+                  const cls = [
+                    "box",
+                    b.kind,
+                    b.artifact ? "artifact" : "",
+                    !b.owner && !b.artifact ? "untagged" : "",
+                    b.owner && highlighted.has(b.owner) && !b.artifact ? "hl" : "",
+                    contentHl.has(b.key) ? "chl" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  return (
+                    <div
+                      key={b.key}
+                      className={cls}
+                      data-key={b.key}
+                      title={b.artifact ? `Artifact${b.artifact !== "Artifact" ? ` (${b.artifact})` : ""}` : !b.owner ? "Untagged content" : undefined}
+                      style={{ left: b.x * SCALE, top: b.y * SCALE, width: b.w * SCALE, height: Math.max(2, b.h * SCALE) }}
+                      onMouseDown={(e) => {
+                        if (b.owner && !b.artifact && host.pageClick(b.owner)) e.preventDefault();
+                        pageRef.current?.focus();
+                      }}
+                    >
+                      {b.kind === "image" ? <span className="img-label">{b.text}</span> : b.text}
+                      {mark !== undefined && <span className="order-mark">{mark}</span>}
+                    </div>
+                  );
+                })}
             </div>
           ))}
         </div>

@@ -3,7 +3,7 @@ export type ActionId = string;
 export interface ActionInfo {
   id: ActionId;
   label: string;
-  group: "Navigate" | "Tag" | "Edit" | "Structure" | "Check" | "App";
+  group: "Navigate" | "Tag" | "Edit" | "Structure" | "Check" | "View" | "App";
   /** Panel-only actions are not forwarded from Acrobat's page view. */
   panelOnly?: boolean;
 }
@@ -45,6 +45,20 @@ export const DEFAULT_BINDINGS: Record<string, ActionId> = {
   "shift+e": "editActual",
   g: "editLang",
   a: "artifact",
+  "shift+a": "artifactPagination",
+  w: "wrap",
+  "shift+u": "unwrap",
+  delete: "deleteTag",
+  m: "merge",
+  o: "readingOrder",
+  "alt+e": "editExpansion",
+  "ctrl+f": "search",
+  "alt+1": "view:tags",
+  "alt+2": "view:content",
+  "alt+3": "view:document",
+  "alt+4": "view:table",
+  "alt+5": "view:report",
+  "alt+6": "view:bulk",
   "alt+up": "moveUp",
   "alt+down": "moveDown",
   "alt+left": "moveOut",
@@ -87,7 +101,9 @@ const BASE_ACTIONS: ActionInfo[] = [
   { id: "editActual", label: "Edit actual text", group: "Edit" },
   { id: "editLang", label: "Edit language", group: "Edit" },
   { id: "editTitle", label: "Edit title", group: "Edit" },
-  { id: "artifact", label: "Mark as artifact (Phase 1)", group: "Edit" },
+  { id: "editExpansion", label: "Edit expansion text (abbreviation)", group: "Edit" },
+  { id: "artifact", label: "Mark tag content as artifact", group: "Edit" },
+  { id: "artifactPagination", label: "Mark as artifact: header/footer (Pagination)", group: "Edit" },
   { id: "repeat", label: "Repeat last action on next tag", group: "Edit" },
   { id: "undo", label: "Undo", group: "Edit" },
   { id: "redo", label: "Redo", group: "Edit" },
@@ -95,6 +111,21 @@ const BASE_ACTIONS: ActionInfo[] = [
   { id: "moveDown", label: "Move tag down", group: "Structure" },
   { id: "moveOut", label: "Move tag out of its parent", group: "Structure" },
   { id: "moveIn", label: "Move tag into previous sibling", group: "Structure" },
+  { id: "wrap", label: "Wrap selection in a new tag", group: "Structure" },
+  { id: "unwrap", label: "Unwrap tag (keep its children)", group: "Structure" },
+  { id: "deleteTag", label: "Delete empty tag", group: "Structure" },
+  { id: "merge", label: "Merge selected tags into the first", group: "Structure" },
+  { id: "readingOrder", label: "Reading-order numbers on the page", group: "Check" },
+  { id: "fullCheck", label: "Run full check", group: "Check" },
+  { id: "saveReport", label: "Save accessibility report (HTML)", group: "Check" },
+  { id: "search", label: "Find tags", group: "Navigate", panelOnly: true },
+  { id: "view:tags", label: "Tags view", group: "View" },
+  { id: "view:content", label: "Untagged content view", group: "View" },
+  { id: "view:document", label: "Document settings view", group: "View" },
+  { id: "view:table", label: "Table editor", group: "View" },
+  { id: "view:report", label: "Checker and report view", group: "View" },
+  { id: "view:bulk", label: "Bulk fixes, batch and settings view", group: "View" },
+  { id: "cheatSheet", label: "Print keyboard cheat sheet", group: "App" },
   { id: "nextIssue", label: "Next issue", group: "Check" },
   { id: "prevIssue", label: "Previous issue", group: "Check" },
   { id: "palette", label: "Command palette", group: "App" },

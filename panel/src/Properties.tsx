@@ -36,7 +36,7 @@ function Field({
     }
   }, [editing]);
 
-  const shortcut = engine.shortcutFor(field === "alt" ? "editAlt" : field === "act" ? "editActual" : field === "lang" ? "editLang" : "editTitle");
+  const shortcut = engine.shortcutFor(actionFor(field));
   const common = {
     ref,
     id: `field-${field}`,
@@ -88,9 +88,12 @@ function Field({
   );
 }
 
+function actionFor(field: TextField): string {
+  return { alt: "editAlt", act: "editActual", lang: "editLang", ttl: "editTitle", e: "editExpansion" }[field];
+}
+
 function engineBeginFromUi(engine: Engine, field: TextField) {
-  const action = field === "alt" ? "editAlt" : field === "act" ? "editActual" : field === "lang" ? "editLang" : "editTitle";
-  engine.run(action, "panel");
+  engine.run(actionFor(field), "panel");
 }
 
 export function focusTree() {
@@ -156,7 +159,21 @@ export function Properties({ engine, state }: { engine: Engine; state: EngineSta
         <Field engine={engine} state={state} node={node} field="act" label="Actual text" />
         <Field engine={engine} state={state} node={node} field="lang" label="Language" />
       </div>
-      <Field engine={engine} state={state} node={node} field="ttl" label="Title" />
+      <div className="field-row">
+        <Field engine={engine} state={state} node={node} field="ttl" label="Title" />
+        <Field engine={engine} state={state} node={node} field="e" label="Expansion (abbreviation)" />
+      </div>
+      {(node.t === "TH" || node.t === "TD" || node.s === "TH" || node.s === "TD" || node.t === "Table") && (
+        <p className="table-attrs">
+          {node.sc ? `Scope ${node.sc}` : node.t === "TH" ? "No scope" : ""}
+          {node.rs ? ` · rows ${node.rs}` : ""}
+          {node.cs ? ` · columns ${node.cs}` : ""}
+          {node.sum ? ` · summary "${node.sum}"` : ""}
+          <button className="link" onClick={() => engine.setView("table")}>
+            Edit in Table editor <kbd>Alt+4</kbd>
+          </button>
+        </p>
+      )}
     </section>
   );
 }

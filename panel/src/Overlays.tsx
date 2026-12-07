@@ -17,11 +17,18 @@ function score(a: ActionInfo, q: string): number {
   return s;
 }
 
-export function Palette({ engine }: { engine: Engine; state: EngineState }) {
+export function Palette({ engine, state }: { engine: Engine; state: EngineState }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const actions = useMemo(() => allActions(STANDARD_TYPES).filter((a) => !a.panelOnly), []);
+  const wrap = state.overlay?.mode === "wrap";
+  const actions = useMemo(
+    () =>
+      allActions(STANDARD_TYPES)
+        .filter((a) => !a.panelOnly && (!wrap || a.group === "Tag"))
+        .map((a) => (wrap ? { ...a, label: `Wrap in ${a.id.slice(4)}` } : a)),
+    [wrap],
+  );
   const results = useMemo(
     () =>
       actions
@@ -37,12 +44,12 @@ export function Palette({ engine }: { engine: Engine; state: EngineState }) {
   useEffect(() => setSel(0), [q]);
 
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-label="Command palette" data-testid="palette">
+    <div className="overlay" role="dialog" aria-modal="true" aria-label={wrap ? "Wrap selection in a new tag" : "Command palette"} data-testid="palette">
       <div className="palette">
         <input
           ref={inputRef}
           value={q}
-          placeholder="Type a command or tag name (e.g. blockquote, link, th)…"
+          placeholder={wrap ? `Wrap ${state.selection.length} tag(s) in… (e.g. L, Table, Sect, Link)` : "Type a command or tag name (e.g. blockquote, link, th)…"}
           aria-label="Command"
           aria-controls="palette-list"
           aria-activedescendant={results[sel] ? `cmd-${sel}` : undefined}
@@ -67,7 +74,7 @@ export function Palette({ engine }: { engine: Engine; state: EngineState }) {
         />
         <ul id="palette-list" role="listbox">
           {results.map((a, i) => {
-            const chord = engine.shortcutFor(a.id);
+            const chord = wrap ? undefined : engine.shortcutFor(a.id);
             return (
               <li
                 key={a.id}

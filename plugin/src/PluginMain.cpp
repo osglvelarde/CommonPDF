@@ -621,6 +621,7 @@ void handleMessage(const std::string& raw) {
     } else if (cmd == "openFolder") {
         std::wstring dir = folderFor(msg["kind"].asString(), msg["shared"].asBool(false));
         if (!dir.empty()) ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        reply(req, !dir.empty(), dir.empty() ? "Unknown folder" : std::string(), nowMs() - t0, {});
     } else if (cmd == "pickFolder") {
         HWND owner = nullptr;
         guarded([&] { owner = WinAppGetModelessParent(); });

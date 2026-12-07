@@ -1,4 +1,4 @@
-export type TextField = "alt" | "act" | "ttl" | "lang";
+export type TextField = "alt" | "act" | "ttl" | "lang" | "e";
 
 export interface TagNode {
   id: number;
@@ -10,6 +10,13 @@ export interface TagNode {
   act?: string;
   ttl?: string;
   lang?: string;
+  /** Expansion text of an abbreviation (/E). */
+  e?: string;
+  /** Table attributes: Scope, RowSpan, ColSpan, Summary. */
+  sc?: string;
+  rs?: number;
+  cs?: number;
+  sum?: string;
   /** Zero-based first page. */
   pg?: number;
   /** Number of marked-content kids. */
@@ -25,6 +32,58 @@ export interface DocInfo {
   pages?: number;
   tagged?: boolean;
   tree?: TagNode[];
+}
+
+export interface FieldInfo {
+  name: string;
+  type: string;
+  tu: string;
+  pg?: number;
+}
+
+export interface DocMeta {
+  title: string;
+  lang: string;
+  displayDocTitle: boolean;
+  marked: boolean;
+  suspects: boolean;
+  pdfua: string;
+  pages: number;
+  /** Zero-based pages whose annotations have no /Tabs /S. */
+  tabsMissing: number[];
+  untaggedAnnots: Array<{ pg: number; subtype: string }>;
+  fields: FieldInfo[];
+  bookmarks: number;
+  roleMap: Record<string, string>;
+}
+
+export interface FontInfo {
+  name: string;
+  subtype: string;
+  embedded: boolean;
+}
+
+/** Page content that is neither tagged nor an artifact. Coordinates are fractions of the page, y from the top. */
+export interface UntaggedItem {
+  path: number[];
+  kind: "text" | "image" | "path" | "shading" | "form" | string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  text?: string;
+}
+
+/** Text, font size and position of a tag's own content. */
+export interface ContentInfo {
+  id: number;
+  pg: number;
+  tx: string;
+  fs: number;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
 }
 
 export const STANDARD_TYPES = [
@@ -183,7 +242,8 @@ export function patchNodes(tree: TagNode[], patches: TagNode[]): TagNode[] {
       if (!p) return kids === n.k ? n : { ...n, k: kids };
       const { k: _ignored, ...attrs } = p;
       const merged: TagNode = { id: n.id, t: attrs.t, pg: n.pg, mc: n.mc, ob: n.ob };
-      for (const f of ["s", "alt", "act", "ttl", "lang"] as const) if (attrs[f] !== undefined) merged[f] = attrs[f];
+      for (const f of ["s", "alt", "act", "ttl", "lang", "e", "sum", "sc"] as const) if (attrs[f] !== undefined) merged[f] = attrs[f];
+      for (const f of ["rs", "cs"] as const) if (attrs[f] !== undefined) merged[f] = attrs[f];
       if (attrs.pg !== undefined) merged.pg = attrs.pg;
       if (kids) merged.k = kids;
       return merged;
@@ -193,4 +253,20 @@ export function patchNodes(tree: TagNode[], patches: TagNode[]): TagNode[] {
 
 export function previewText(n: TagNode): string {
   return n.alt || n.act || n.ttl || "";
+}
+
+export function subtreeIds(node: TagNode): number[] {
+  const out: number[] = [];
+  const walk = (n: TagNode) => {
+    out.push(n.id);
+    n.k?.forEach(walk);
+  };
+  walk(node);
+  return out;
+}
+
+/** Ids of `ids` that are not inside another id of the list. */
+export function topLevel(idx: TreeIndex, ids: number[]): number[] {
+  const set = new Set(ids);
+  return ids.filter((id) => !ancestors(idx, id).some((a) => set.has(a)));
 }

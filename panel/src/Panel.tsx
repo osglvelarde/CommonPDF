@@ -1,15 +1,25 @@
 import { useEffect } from "react";
-import type { Engine } from "./engine";
-import { chordFromEvent, describeChord } from "./keymap";
+import { BulkView } from "./BulkView";
+import { ContentView } from "./ContentView";
+import { DocumentView } from "./DocumentView";
+import { VIEWS, type Engine } from "./engine";
+import { chordFromEvent } from "./keymap";
 import { Help, Palette } from "./Overlays";
-import { Properties, focusTree } from "./Properties";
-import { TreeView } from "./TreeView";
+import { focusTree } from "./Properties";
+import { ReportView } from "./ReportView";
+import { TableEditor } from "./TableEditor";
+import { TagsView } from "./TagsView";
 import { useEngine } from "./useEngine";
 
-function isTextInput(el: EventTarget | null): boolean {
+export function isTextInput(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
 }
+
+/** Actions that work in every view; the rest belong to the Tags view. */
+const GLOBAL_ACTIONS = new Set([
+  "help", "palette", "undo", "redo", "focusPage", "refresh", "toggleTagMode", "cheatSheet", "fullCheck", "saveReport", "search", "readingOrder",
+]);
 
 export function Panel({ engine }: { engine: Engine }) {
   const state = useEngine(engine);
@@ -19,19 +29,23 @@ export function Panel({ engine }: { engine: Engine }) {
       if (engine.state.overlay || e.defaultPrevented) return;
       const chord = chordFromEvent(e);
       if (!chord) return;
+      const action = engine.state.keymap.bindings[chord];
       if (isTextInput(e.target)) {
-        if (chord === "f6") {
+        if (chord === "f6" || (action?.startsWith("view:") && chord.startsWith("alt+"))) {
           e.preventDefault();
-          engine.run("focusPage");
+          engine.run(action ?? "focusPage");
         }
         return;
       }
       if (chord === "escape") {
-        if (engine.state.selection.length > 1 && engine.state.focus !== null) engine.selectOnly(engine.state.focus);
+        if (engine.state.view !== "tags") {
+          e.preventDefault();
+          engine.setView("tags");
+        } else if (engine.state.selection.length > 1 && engine.state.focus !== null) engine.selectOnly(engine.state.focus);
         return;
       }
-      const action = engine.state.keymap.bindings[chord];
       if (!action) return;
+      if (engine.state.view !== "tags" && !action.startsWith("view:") && !GLOBAL_ACTIONS.has(action)) return;
       e.preventDefault();
       engine.run(action, "panel");
     };
@@ -40,12 +54,10 @@ export function Panel({ engine }: { engine: Engine }) {
   }, [engine]);
 
   useEffect(() => {
-    if (!state.overlay && !state.editing) focusTree();
-  }, [state.overlay, state.editing]);
+    if (state.view === "tags" && !state.overlay && !state.editing && !state.searchOpen) focusTree();
+  }, [state.overlay, state.editing, state.view, state.searchOpen]);
 
-  const errors = state.issues.filter((i) => i.severity === "error").length;
-  const warnings = state.issues.length - errors;
-  const nextIssueKey = engine.shortcutFor("nextIssue");
+  const ready = state.connected && state.doc.open;
 
   return (
     <div className="panel" data-testid="panel">
@@ -69,6 +81,16 @@ export function Panel({ engine }: { engine: Engine }) {
         >
           Tag Mode {state.tagMode ? "ON" : "OFF"}
         </button>
+        <button
+          className={`icon${state.orderOverlay ? " on" : ""}`}
+          onClick={() => engine.run("readingOrder")}
+          title="Reading-order numbers on the page (O)"
+          aria-label="Reading-order numbers"
+          aria-pressed={state.orderOverlay}
+          data-testid="order-toggle"
+        >
+          #
+        </button>
         <button className="icon" onClick={() => engine.run("refresh")} title="Reload tag tree (F5)" aria-label="Reload tag tree">
           {"\u21BB"}
         </button>
@@ -77,33 +99,46 @@ export function Panel({ engine }: { engine: Engine }) {
         </button>
       </header>
 
+      {ready && (
+        <nav className="views" role="tablist" aria-label="Views">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              role="tab"
+              aria-selected={state.view === v.id}
+              className={state.view === v.id ? "active" : ""}
+              data-testid={`view-${v.id}`}
+              title={`${v.label} (${v.key})`}
+              tabIndex={-1}
+              onClick={() => engine.setView(v.id)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
       {!state.connected ? (
         <div className="empty-state">Connecting to Acrobat…</div>
       ) : !state.doc.open ? (
         <div className="empty-state">Open a PDF in Acrobat to start remediating.</div>
+      ) : state.view === "content" ? (
+        <ContentView engine={engine} state={state} />
+      ) : state.view === "document" ? (
+        <DocumentView engine={engine} state={state} />
+      ) : state.view === "table" ? (
+        <TableEditor engine={engine} state={state} />
+      ) : state.view === "report" ? (
+        <ReportView engine={engine} state={state} />
+      ) : state.view === "bulk" ? (
+        <BulkView engine={engine} state={state} />
       ) : !state.doc.tagged ? (
         <div className="empty-state">
-          This document has no tags yet. Creating tags from page content arrives in Phase 1; for now, add tags with Acrobat's
-          Autotag and fix them here.
+          This document has no tags yet. Run Acrobat's Autotag (or add a Document tag), then fix the tags here; untagged content is listed
+          in the Content view (Alt+2).
         </div>
       ) : (
-        <>
-          <TreeView engine={engine} state={state} />
-          <div className="issues-bar" data-testid="issues-bar">
-            {state.issues.length ? (
-              <>
-                <span className="count error">{errors} {errors === 1 ? "error" : "errors"}</span>
-                <span className="count warning">{warnings} {warnings === 1 ? "warning" : "warnings"}</span>
-                <span className="hint">
-                  {nextIssueKey && <kbd>{describeChord(nextIssueKey)}</kbd>} next issue
-                </span>
-              </>
-            ) : (
-              <span className="count ok">Quick checks: no issues</span>
-            )}
-          </div>
-          <Properties engine={engine} state={state} />
-        </>
+        <TagsView engine={engine} state={state} />
       )}
 
       <footer className="status" role="status" aria-live="polite" data-testid="status">

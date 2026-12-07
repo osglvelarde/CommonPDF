@@ -1,33 +1,66 @@
 import type { Host, HostMessage } from "./bridge";
-import { runChecks, type Issue } from "./checks";
+import { findRepeats, matchTemplate, sizeTable, type FixTemplate, type RepeatGroup, type SizeRow, type TemplateHit } from "./bulk";
+import { runChecks, type Issue, type ManualStatus, type ProfileId } from "./checks";
 import { actionInfo, chordsFor, mergeKeymap, pageChords, type ActionId, type Keymap } from "./keymap";
 import {
   applyMove,
   ancestors,
   currentPlace,
+  effectiveType,
   indexTree,
   isDescendant,
   moveTargetFor,
   patchNodes,
   ROOT,
+  topLevel,
+  type ContentInfo,
   type DocInfo,
+  type DocMeta,
+  type FontInfo,
   type MoveTarget,
   type TagNode,
   type TextField,
   type TreeIndex,
+  type UntaggedItem,
 } from "./model";
+import { buildBatchReport, buildCheatSheet, buildReport, type BatchRow, type ManualResult } from "./report";
 
 export type Origin = "panel" | "page";
+export type ViewId = "tags" | "content" | "document" | "table" | "report" | "bulk";
+export const VIEWS: Array<{ id: ViewId; label: string; key: string }> = [
+  { id: "tags", label: "Tags", key: "Alt+1" },
+  { id: "content", label: "Content", key: "Alt+2" },
+  { id: "document", label: "Document", key: "Alt+3" },
+  { id: "table", label: "Table", key: "Alt+4" },
+  { id: "report", label: "Check", key: "Alt+5" },
+  { id: "bulk", label: "Bulk", key: "Alt+6" },
+];
+
+export type MetaPatch = Partial<Pick<DocMeta, "title" | "lang" | "displayDocTitle" | "marked">>;
 
 type UndoEntry =
   | { kind: "type"; items: Array<{ id: number; before: string; after: string }> }
   | { kind: "text"; id: number; field: TextField; before: string; after: string }
-  | { kind: "move"; id: number; from: MoveTarget; to: MoveTarget };
+  | { kind: "move"; id: number; from: MoveTarget; to: MoveTarget }
+  | { kind: "artifact"; ids: number[]; subtype: string; token: number }
+  | { kind: "wrap"; id: number; type: string; parent: number; before: number; ids: number[] }
+  | { kind: "attr"; id: number; key: string; before: string; after: string }
+  | { kind: "meta"; before: MetaPatch; after: MetaPatch }
+  | { kind: "tooltip"; name: string; before: string; after: string }
+  | { kind: "role"; from: string; before: string; after: string };
 
 export interface Status {
   text: string;
   kind: "info" | "error";
   ms?: number;
+}
+
+export interface BatchState {
+  running: boolean;
+  folder: string;
+  total: number;
+  rows: BatchRow[];
+  recursive: boolean;
 }
 
 export interface EngineState {
@@ -46,13 +79,28 @@ export interface EngineState {
   tagMode: boolean;
   keymap: Keymap;
   editing: { id: number; field: TextField; origin: Origin } | null;
-  overlay: { kind: "palette" | "help"; origin: Origin } | null;
+  overlay: { kind: "palette" | "help"; origin: Origin; mode?: "wrap" } | null;
   status: Status | null;
   lastRepeat: ActionId | null;
   canUndo: boolean;
   canRedo: boolean;
   /** Bumped whenever the tree view should scroll the focused row into view. */
   scrollTick: number;
+  view: ViewId;
+  meta: DocMeta | null;
+  fonts: FontInfo[] | null;
+  profile: ProfileId;
+  manual: Record<string, ManualResult>;
+  untagged: Map<number, UntaggedItem[]>;
+  orderOverlay: boolean;
+  searchOpen: boolean;
+  /** Bumped to move keyboard focus into the search box. */
+  searchTick: number;
+  settings: { sharedFolder: string };
+  batch: BatchState;
+  fullChecked: boolean;
+  /** Tag the Table editor works on. */
+  tableId: number | null;
 }
 
 interface Pending {
@@ -60,7 +108,14 @@ interface Pending {
   sentAt: number;
 }
 
-const FOCUS_PANEL_ACTIONS = new Set(["editAlt", "editActual", "editLang", "editTitle", "palette", "help"]);
+const FOCUS_PANEL_ACTIONS = new Set([
+  "editAlt", "editActual", "editLang", "editTitle", "editExpansion", "palette", "help", "wrap", "search",
+  "view:tags", "view:content", "view:document", "view:table", "view:report", "view:bulk",
+]);
+
+const NOT_UNDOABLE = "can't be undone with Ctrl+Z (File › Revert restores the saved file)";
+
+const ATTR_FIELDS: Record<string, "sc" | "rs" | "cs" | "sum" | undefined> = { Scope: "sc", RowSpan: "rs", ColSpan: "cs", Summary: "sum" };
 
 export class Engine {
   private host: Host;
@@ -69,6 +124,9 @@ export class Engine {
   private redoStack: UndoEntry[] = [];
   private pending = new Map<number, Pending>();
   private nextReq = 1;
+  private manualByDoc = new Map<string, Record<string, ManualResult>>();
+  private batchReq = 0;
+  readonly timings: Array<{ label: string; ms: number; at: number }> = [];
   state: EngineState;
 
   constructor(host: Host) {
@@ -97,6 +155,19 @@ export class Engine {
       canUndo: false,
       canRedo: false,
       scrollTick: 0,
+      view: "tags",
+      meta: null,
+      fonts: null,
+      profile: "pdfua",
+      manual: {},
+      untagged: new Map(),
+      orderOverlay: false,
+      searchOpen: false,
+      searchTick: 0,
+      settings: { sharedFolder: "" },
+      batch: { running: false, folder: "", total: 0, rows: [], recursive: false },
+      fullChecked: false,
+      tableId: null,
     };
     host.onMessage((m) => this.onHostMessage(m));
   }
@@ -119,14 +190,33 @@ export class Engine {
     this.listeners.forEach((l) => l());
   }
 
-  private setTree(tree: TagNode[], extra: Partial<EngineState> = {}) {
-    const idx = indexTree(tree);
-    const issues = runChecks(idx);
+  private computeIssues(idx: TreeIndex, s: EngineState = this.state) {
+    const counts = new Map<number, number>();
+    for (const [pg, items] of s.untagged) counts.set(pg, items.length);
+    const issues = runChecks(idx, {
+      meta: s.meta,
+      fonts: s.fonts,
+      name: s.doc.name,
+      tagged: s.doc.open ? s.doc.tagged : undefined,
+      untagged: counts,
+    });
     const issuesById = new Map<number, Issue[]>();
     for (const i of issues) issuesById.set(i.id, [...(issuesById.get(i.id) ?? []), i]);
+    return { issues, issuesById };
+  }
+
+  private setTree(tree: TagNode[], extra: Partial<EngineState> = {}) {
+    const idx = indexTree(tree);
     const selection = this.state.selection.filter((id) => idx.byId.has(id));
     const focus = this.state.focus !== null && idx.byId.has(this.state.focus) ? this.state.focus : null;
-    this.set({ tree, idx, issues, issuesById, selection, focus, ...extra });
+    const next = { ...this.state, ...extra };
+    this.set({ tree, idx, ...this.computeIssues(idx, next), selection, focus, ...extra });
+    if (this.state.orderOverlay) this.sendOrderOverlay();
+  }
+
+  private recheck(extra: Partial<EngineState> = {}) {
+    const next = { ...this.state, ...extra };
+    this.set({ ...extra, ...this.computeIssues(this.state.idx, next) });
   }
 
   private request(msg: Record<string, unknown>): Promise<HostMessage> {
@@ -137,17 +227,24 @@ export class Engine {
     });
   }
 
+  /** Sends a command to the host and waits for its reply. */
+  call(cmd: string, args: Record<string, unknown> = {}): Promise<HostMessage> {
+    return this.request({ cmd, ...args });
+  }
+
   private onHostMessage(m: HostMessage) {
     switch (m.type) {
       case "hello": {
         const keymap = mergeKeymap(m.keymap ?? null);
-        this.set({ connected: true, version: String(m.version ?? ""), tagMode: !!m.tagMode, keymap });
+        const settings = (m.settings as EngineState["settings"]) ?? { sharedFolder: "" };
+        this.set({ connected: true, version: String(m.version ?? ""), tagMode: !!m.tagMode, keymap, settings });
         this.host.send({ cmd: "keys", chords: pageChords(keymap) });
         break;
       }
       case "doc": {
         const doc = m as unknown as DocInfo;
         const tree = doc.tree ?? [];
+        const sameDoc = this.state.doc.name === doc.name;
         const expanded = new Set<number>();
         for (const top of tree) {
           expanded.add(top.id);
@@ -155,17 +252,25 @@ export class Engine {
         }
         this.undoStack = [];
         this.redoStack = [];
-        const keepFocus = this.state.doc.name === doc.name ? this.state.focus : null;
+        if (this.state.doc.name) this.manualByDoc.set(this.state.doc.name, this.state.manual);
+        const keepFocus = sameDoc ? this.state.focus : null;
         this.setTree(tree, {
           doc: { open: doc.open, name: doc.name, pages: doc.pages, tagged: doc.tagged },
-          expanded: this.state.doc.name === doc.name ? this.state.expanded : expanded,
+          expanded: sameDoc ? this.state.expanded : expanded,
           canUndo: false,
           canRedo: false,
           editing: null,
           focus: keepFocus,
           selection: keepFocus ? [keepFocus] : [],
-          status: doc.open ? null : { text: "No document is open", kind: "info" },
+          status: doc.open ? (sameDoc ? this.state.status : null) : { text: "No document is open", kind: "info" },
+          meta: sameDoc ? this.state.meta : null,
+          fonts: sameDoc ? this.state.fonts : null,
+          untagged: sameDoc ? this.state.untagged : new Map(),
+          manual: sameDoc ? this.state.manual : this.manualByDoc.get(doc.name ?? "") ?? {},
+          fullChecked: sameDoc ? this.state.fullChecked : false,
+          tableId: sameDoc ? this.state.tableId : null,
         });
+        if (doc.open) void this.loadMeta();
         break;
       }
       case "select": {
@@ -192,6 +297,15 @@ export class Engine {
         }
         break;
       }
+      case "batchItem":
+        this.onBatchItem(m);
+        break;
+      case "batchDone":
+        this.set({
+          batch: { ...this.state.batch, running: false },
+          status: { text: m.reason === "cancelled" ? "Batch cancelled" : `Batch finished: ${this.state.batch.rows.length} files`, kind: "info" },
+        });
+        break;
     }
   }
 
@@ -206,6 +320,15 @@ export class Engine {
     this.ensureVisible(id, expanded);
     this.set({ selection: [id], focus: id, anchor: id, expanded, scrollTick: this.state.scrollTick + 1 });
     if (opts.notifyHost !== false) this.host.send({ cmd: "select", id, scroll: opts.scrollPage !== false });
+  }
+
+  /** Replaces the selection (e.g. "select all matches" in search). */
+  selectMany(ids: number[]) {
+    if (!ids.length) return;
+    const expanded = new Set(this.state.expanded);
+    for (const id of ids) this.ensureVisible(id, expanded);
+    this.set({ selection: ids, focus: ids[0], anchor: ids[0], expanded, scrollTick: this.state.scrollTick + 1 });
+    this.host.send({ cmd: "select", id: ids[0], scroll: true });
   }
 
   private extendTo(id: number) {
@@ -294,6 +417,7 @@ export class Engine {
       this.set({ lastRepeat: action });
       return;
     }
+    if (action.startsWith("view:")) return this.setView(action.slice(5) as ViewId);
 
     switch (action) {
       case "next": return this.step(1);
@@ -331,12 +455,36 @@ export class Engine {
       case "editActual": return this.beginEdit("act", origin);
       case "editLang": return this.beginEdit("lang", origin);
       case "editTitle": return this.beginEdit("ttl", origin);
+      case "editExpansion": return this.beginEdit("e", origin);
       case "artifact":
-        return this.set({ status: { text: "Marking content as an artifact arrives in Phase 1", kind: "info" } });
+        this.set({ lastRepeat: action });
+        void this.artifact("");
+        return;
+      case "artifactPagination":
+        this.set({ lastRepeat: action });
+        void this.artifact("Pagination");
+        return;
+      case "wrap":
+        if (!this.state.selection.length) return this.info("Select the tags to wrap first (J / K, Shift+J)");
+        return this.set({ overlay: { kind: "palette", origin, mode: "wrap" } });
+      case "unwrap": void this.unwrap(); return;
+      case "deleteTag": void this.deleteTag(); return;
+      case "merge": void this.merge(); return;
+      case "readingOrder": return this.toggleOrderOverlay();
+      case "search":
+        this.setView("tags");
+        return this.set({ searchOpen: true, searchTick: this.state.searchTick + 1 });
+      case "fullCheck": void this.fullCheck(); return;
+      case "saveReport": void this.saveReport(); return;
+      case "cheatSheet": void this.cheatSheet(); return;
       case "repeat": {
         const last = this.state.lastRepeat;
-        if (!last) return this.set({ status: { text: "Nothing to repeat yet", kind: "info" } });
-        if (!this.stepSameLevel()) return this.set({ status: { text: "No more tags at this level", kind: "info" } });
+        if (!last) return this.info("Nothing to repeat yet");
+        if (last === "artifact" || last === "artifactPagination") {
+          this.run(last, origin);
+          return;
+        }
+        if (!this.stepSameLevel()) return this.info("No more tags at this level");
         this.run(last, origin);
         return;
       }
@@ -358,16 +506,57 @@ export class Engine {
     }
   }
 
+  private info(text: string) {
+    this.set({ status: { text, kind: "info" } });
+  }
+
+  private fail(text: string) {
+    this.set({ status: { text, kind: "error" } });
+  }
+
+  setView(view: ViewId) {
+    const patch: Partial<EngineState> = { view, overlay: null, editing: null };
+    if (view === "table") {
+      const t = this.tableFor(this.state.focus);
+      if (t !== null) patch.tableId = t;
+    }
+    this.set(patch);
+    if (view === "report" && !this.state.fullChecked) void this.fullCheck();
+    if (view === "document" && !this.state.meta) void this.loadMeta();
+  }
+
+  closeSearch() {
+    this.set({ searchOpen: false });
+  }
+
+  setTable(id: number | null) {
+    this.set({ tableId: id });
+  }
+
+  /** The Table that contains (or is) the tag. */
+  tableFor(id: number | null): number | null {
+    if (id === null) return null;
+    const chain = [id, ...ancestors(this.state.idx, id)];
+    return chain.find((x) => effectiveType(this.state.idx.byId.get(x)!) === "Table") ?? null;
+  }
+
   closeOverlay(runAction?: ActionId) {
-    const origin = this.state.overlay?.origin ?? "panel";
+    const overlay = this.state.overlay;
+    const origin = overlay?.origin ?? "panel";
     this.set({ overlay: null });
-    if (runAction) this.run(runAction, "panel");
+    if (runAction && overlay?.mode === "wrap") {
+      if (runAction.startsWith("tag:")) void this.wrap(runAction.slice(4));
+    } else if (runAction) this.run(runAction, "panel");
     if (origin === "page" && !this.state.editing) this.host.send({ cmd: "focusPage" });
   }
 
   private stepIssue(delta: number) {
-    const { issues, idx, focus } = this.state;
-    if (!issues.length) return this.set({ status: { text: "No issues found by the quick checks", kind: "info" } });
+    const { idx, focus } = this.state;
+    const issues = this.state.issues.filter((i) => i.id !== 0);
+    if (!issues.length) {
+      const docLevel = this.state.issues.find((i) => i.id === 0);
+      return this.info(docLevel ? `No tag issues. Document: ${docLevel.message} (Alt+3)` : "No issues found by the automatic checks");
+    }
     const ids = [...new Set(issues.map((i) => i.id))].sort((a, b) => (idx.position.get(a) ?? 0) - (idx.position.get(b) ?? 0));
     const pos = focus === null ? -1 : idx.position.get(focus) ?? -1;
     let target: number | undefined;
@@ -379,8 +568,8 @@ export class Engine {
   }
 
   private beginEdit(field: TextField, origin: Origin) {
-    if (this.state.focus === null) return this.set({ status: { text: "Select a tag first (J / K)", kind: "info" } });
-    this.set({ editing: { id: this.state.focus, field, origin } });
+    if (this.state.focus === null) return this.info("Select a tag first (J / K)");
+    this.set({ view: "tags", editing: { id: this.state.focus, field, origin } });
   }
 
   async commitEdit(value: string) {
@@ -412,14 +601,23 @@ export class Engine {
     this.set({ canUndo: true, canRedo: false });
   }
 
+  private timing(label: string, ms: number) {
+    this.timings.push({ label, ms, at: Date.now() });
+    if (this.timings.length > 300) this.timings.shift();
+    if (ms > 250) this.host.send({ cmd: "log", text: `slow: ${label} took ${Math.round(ms)} ms` });
+  }
+
   private report(label: string, reply: HostMessage, t0: number) {
     const total = performance.now() - t0;
+    this.timing(label, total);
     if (!reply.ok) {
-      this.set({ status: { text: `${label} failed: ${reply.error ?? "unknown error"}`, kind: "error" } });
-      this.host.send({ cmd: "refresh" });
+      this.fail(`${label} failed: ${reply.error ?? "unknown error"}`);
+      if (!reply.doc) this.host.send({ cmd: "refresh" });
       return false;
     }
-    if (Array.isArray(reply.nodes) && reply.nodes.length) this.setTree(patchNodes(this.state.tree, reply.nodes as TagNode[]));
+    const doc = reply.doc as DocInfo | undefined;
+    if (doc?.tree) this.setTree(doc.tree);
+    else if (Array.isArray(reply.nodes) && reply.nodes.length) this.setTree(patchNodes(this.state.tree, reply.nodes as TagNode[]));
     this.set({ status: { text: label, kind: "info", ms: Math.round(total * 10) / 10 } });
     return true;
   }
@@ -432,12 +630,12 @@ export class Engine {
     this.setTree(patchNodes(this.state.tree, [merged]));
   }
 
-  private async retag(type: string, ids = this.state.selection) {
-    if (!ids.length) return this.set({ status: { text: "Select a tag first (J / K)", kind: "info" } });
+  async retag(type: string, ids = this.state.selection) {
+    if (!ids.length) return this.info("Select a tag first (J / K)");
     const items = ids
       .map((id) => ({ id, before: this.state.idx.byId.get(id)?.t ?? "", after: type }))
       .filter((i) => i.before !== type);
-    if (!items.length) return this.set({ status: { text: `Already ${type}`, kind: "info" } });
+    if (!items.length) return this.info(`Already ${type}`);
     this.pushUndo({ kind: "type", items });
     await this.applyTypes(items.map((i) => i.id), type);
   }
@@ -445,18 +643,25 @@ export class Engine {
   private async applyTypes(ids: number[], type: string) {
     for (const id of ids) {
       const n = this.state.idx.byId.get(id);
-      if (n) this.localPatch(id, { t: type, s: undefined });
+      if (n) this.localPatch(id, { t: type, s: this.state.meta?.roleMap[type] });
     }
     const t0 = performance.now();
     const reply = await this.request({ cmd: "setType", ids, value: type });
     this.report(ids.length > 1 ? `Tagged ${ids.length} tags as ${type}` : `Tagged as ${type}`, reply, t0);
   }
 
+  async setText(id: number, field: TextField, value: string) {
+    const before = this.state.idx.byId.get(id)?.[field] ?? "";
+    if (before === value) return;
+    this.pushUndo({ kind: "text", id, field, before, after: value });
+    await this.applyText(id, field, value);
+  }
+
   private async applyText(id: number, field: TextField, value: string) {
     this.localPatch(id, { [field]: value });
     const t0 = performance.now();
     const reply = await this.request({ cmd: "setText", id, field, value });
-    const names: Record<TextField, string> = { alt: "Alternate text", act: "Actual text", lang: "Language", ttl: "Title" };
+    const names: Record<TextField, string> = { alt: "Alternate text", act: "Actual text", lang: "Language", ttl: "Title", e: "Expansion text" };
     this.report(value ? `${names[field]} saved` : `${names[field]} removed`, reply, t0);
   }
 
@@ -476,7 +681,7 @@ export class Engine {
     const id = this.state.focus;
     if (id === null) return;
     const target = moveTargetFor(this.state.tree, this.state.idx, id, dir);
-    if (!target) return this.set({ status: { text: "Can't move further in that direction", kind: "info" } });
+    if (!target) return this.info("Can't move further in that direction");
     if (target.parent !== ROOT && (target.parent === id || isDescendant(this.state.idx, target.parent, id))) return;
     const from = currentPlace(this.state.tree, this.state.idx, id);
     this.pushUndo({ kind: "move", id, from, to: target });
@@ -484,28 +689,530 @@ export class Engine {
     this.selectOnly(id, { scrollPage: false });
   }
 
-  private async replay(e: UndoEntry, reverse: boolean) {
-    if (e.kind === "type") {
-      const groups = new Map<string, number[]>();
-      for (const i of e.items) {
-        const t = reverse ? i.before : i.after;
-        groups.set(t, [...(groups.get(t) ?? []), i.id]);
-      }
-      for (const [t, ids] of groups) await this.applyTypes(ids, t);
-      const first = e.items[0].id;
-      if (this.state.idx.byId.has(first)) this.selectOnly(first);
-    } else if (e.kind === "text") {
-      await this.applyText(e.id, e.field, reverse ? e.before : e.after);
-      this.selectOnly(e.id);
+  // ---------- structure ----------
+
+  /** Tag that should get focus after `ids` disappear. */
+  private nextAfter(ids: number[]): number | null {
+    const { idx } = this.state;
+    const gone = new Set<number>();
+    for (const id of ids) {
+      const n = idx.byId.get(id);
+      const walk = (x: TagNode) => {
+        gone.add(x.id);
+        x.k?.forEach(walk);
+      };
+      if (n) walk(n);
+    }
+    const last = Math.max(...ids.map((id) => idx.position.get(id) ?? -1));
+    for (let pos = last + 1; pos < idx.order.length; pos++) if (!gone.has(idx.order[pos])) return idx.order[pos];
+    for (let pos = last - 1; pos >= 0; pos--) if (!gone.has(idx.order[pos])) return idx.order[pos];
+    return null;
+  }
+
+  private async artifact(subtype: string, ids = topLevel(this.state.idx, this.state.selection)) {
+    if (!ids.length) return this.info("Select a tag first (J / K)");
+    const next = this.nextAfter(ids);
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "artifact", ids, subtype });
+    const label = `${ids.length > 1 ? `${ids.length} tags` : "Tag"} marked as artifact${subtype ? ` (${subtype})` : ""}`;
+    if (!this.report(label, reply, t0)) return;
+    const token = Number((reply.data as { token?: number })?.token ?? 0);
+    this.pushUndo({ kind: "artifact", ids, subtype, token });
+    if (next !== null && this.state.idx.byId.has(next)) this.selectOnly(next, { scrollPage: true });
+  }
+
+  async wrap(type: string, ids = topLevel(this.state.idx, this.state.selection)) {
+    if (!ids.length) return this.info("Select the tags to wrap first");
+    const { idx } = this.state;
+    const parent = idx.parent.get(ids[0]) ?? ROOT;
+    if (ids.some((id) => (idx.parent.get(id) ?? ROOT) !== parent)) return this.fail("Tags to wrap must have the same parent");
+    const ordered = [...ids].sort((a, b) => (idx.position.get(a) ?? 0) - (idx.position.get(b) ?? 0));
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "create", type, parent, before: ordered[0], ids: ordered });
+    if (!this.report(`Wrapped in ${type}`, reply, t0)) return;
+    const id = Number((reply.data as { id?: number })?.id ?? 0);
+    this.pushUndo({ kind: "wrap", id, type, parent, before: ordered[0], ids: ordered });
+    if (this.state.idx.byId.has(id)) {
+      this.toggleExpanded(id, true);
+      this.selectOnly(id);
+    }
+  }
+
+  private async unwrap(id = this.state.focus) {
+    if (id === null) return this.info("Select a tag first (J / K)");
+    const node = this.state.idx.byId.get(id);
+    const firstKid = node?.k?.[0]?.id ?? this.state.idx.parent.get(id) ?? null;
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "unwrap", id });
+    if (!this.report(`Unwrapped ${node?.t ?? "tag"} · ${NOT_UNDOABLE}`, reply, t0)) return;
+    if (firstKid && this.state.idx.byId.has(firstKid)) this.selectOnly(firstKid);
+  }
+
+  private async deleteTag(id = this.state.focus) {
+    if (id === null) return this.info("Select a tag first (J / K)");
+    const node = this.state.idx.byId.get(id);
+    if (node && (node.k?.length || node.mc || node.ob))
+      return this.info(`${node.t} has content: press Shift+U to unwrap it or A to mark it as an artifact`);
+    const next = this.nextAfter([id]);
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "remove", id });
+    if (!this.report(`Deleted empty ${node?.t ?? "tag"}`, reply, t0)) return;
+    if (next !== null && this.state.idx.byId.has(next)) this.selectOnly(next);
+  }
+
+  private async merge(ids = this.state.selection) {
+    if (ids.length < 2) return this.info("Select two or more tags to merge (Shift+J)");
+    const ordered = [...ids].sort((a, b) => (this.state.idx.position.get(a) ?? 0) - (this.state.idx.position.get(b) ?? 0));
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "merge", ids: ordered });
+    if (!this.report(`Merged ${ordered.length} tags · ${NOT_UNDOABLE}`, reply, t0)) return;
+    this.selectOnly(ordered[0]);
+  }
+
+  async setAttr(id: number, key: string, value: string, record = true) {
+    const field = ATTR_FIELDS[key];
+    const node = this.state.idx.byId.get(id);
+    if (!field || !node) return;
+    const before = String(node[field] ?? "");
+    if (before === value) return;
+    if (record) this.pushUndo({ kind: "attr", id, key, before, after: value });
+    const patch: Partial<TagNode> = {};
+    if (field === "rs" || field === "cs") (patch as Record<string, unknown>)[field] = Number(value) > 1 ? Number(value) : undefined;
+    else (patch as Record<string, unknown>)[field] = value || undefined;
+    this.localPatch(id, patch);
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "setAttr", id, key, value });
+    this.report(`${key} ${value ? `set to ${value}` : "removed"}`, reply, t0);
+  }
+
+  // ---------- reading order ----------
+
+  toggleOrderOverlay(on = !this.state.orderOverlay) {
+    this.set({ orderOverlay: on });
+    if (on) {
+      this.sendOrderOverlay();
+      this.info("Reading-order numbers shown on the page (O to hide)");
     } else {
-      await this.applyMove(e.id, reverse ? e.from : e.to);
-      this.selectOnly(e.id, { scrollPage: false });
+      this.host.send({ cmd: "overlay", items: [] });
+      this.info("Reading-order numbers hidden");
+    }
+  }
+
+  private sendOrderOverlay() {
+    const items: Array<{ id: number; n: number }> = [];
+    for (const id of this.state.idx.order) {
+      const n = this.state.idx.byId.get(id)!;
+      if (n.mc || n.ob) items.push({ id, n: items.length + 1 });
+      if (items.length >= 3000) break;
+    }
+    this.host.send({ cmd: "overlay", items });
+  }
+
+  // ---------- document ----------
+
+  async loadMeta() {
+    const reply = await this.request({ cmd: "getMeta" });
+    if (reply.ok && reply.data) this.recheck({ meta: reply.data as DocMeta });
+  }
+
+  async setMeta(patch: MetaPatch & { pdfua?: string; fixTabs?: boolean }, record = true) {
+    const meta = this.state.meta;
+    if (!meta) return;
+    const { pdfua, fixTabs, ...undoable } = patch;
+    const before: MetaPatch = {};
+    for (const k of Object.keys(undoable) as Array<keyof MetaPatch>) (before as Record<string, unknown>)[k] = meta[k];
+    if (record && Object.keys(undoable).length) this.pushUndo({ kind: "meta", before, after: undoable });
+    this.recheck({ meta: { ...meta, ...undoable, ...(pdfua ? { pdfua } : {}), ...(fixTabs ? { tabsMissing: [] } : {}) } });
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "setMeta", ...patch });
+    const label = fixTabs ? `Tab order set to structure · ${NOT_UNDOABLE}` : pdfua ? `PDF/UA-${pdfua} identifier added · ${NOT_UNDOABLE}` : "Document settings saved";
+    if (this.report(label, reply, t0) && reply.data) this.recheck({ meta: reply.data as DocMeta });
+  }
+
+  async setTooltip(name: string, value: string, record = true) {
+    const meta = this.state.meta;
+    const f = meta?.fields.find((x) => x.name === name);
+    if (!meta || !f || f.tu === value) return;
+    if (record) this.pushUndo({ kind: "tooltip", name, before: f.tu, after: value });
+    this.recheck({ meta: { ...meta, fields: meta.fields.map((x) => (x.name === name ? { ...x, tu: value } : x)) } });
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "setTooltip", name, value });
+    this.report(value ? `Tooltip saved for ${name}` : `Tooltip removed from ${name}`, reply, t0);
+  }
+
+  async setRole(from: string, to: string, record = true) {
+    const meta = this.state.meta;
+    if (!meta || !from) return;
+    const before = meta.roleMap[from] ?? "";
+    if (before === to) return;
+    if (record) this.pushUndo({ kind: "role", from, before, after: to });
+    const roleMap = { ...meta.roleMap };
+    if (to) roleMap[from] = to;
+    else delete roleMap[from];
+    this.recheck({ meta: { ...meta, roleMap } });
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "setRole", from, to });
+    this.report(to ? `${from} role-mapped to ${to}` : `Role mapping for ${from} removed`, reply, t0);
+  }
+
+  /** Bookmarks from H1–H6 in reading order. */
+  headingOutline(): Array<{ id: number; level: number; title: string; pg: number }> {
+    const out: Array<{ id: number; level: number; title: string; pg: number }> = [];
+    for (const id of this.state.idx.order) {
+      const n = this.state.idx.byId.get(id)!;
+      const m = /^H([1-6])$/.exec(effectiveType(n));
+      if (m) out.push({ id, level: Number(m[1]), title: (n.act || n.alt || n.ttl || "").trim(), pg: n.pg ?? 0 });
+    }
+    return out;
+  }
+
+  async buildBookmarks() {
+    const outline = this.headingOutline();
+    if (!outline.length) return this.info("No H1–H6 headings to build bookmarks from");
+    const info = await this.contentInfo();
+    const text = new Map<number, string>();
+    for (const c of info) text.set(c.id, text.has(c.id) ? `${text.get(c.id)} ${c.tx}` : c.tx);
+    const items = outline.map((o) => ({ ...o, title: o.title || text.get(o.id)?.trim() || `Heading ${o.level}` }));
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "bookmarks", items });
+    if (this.report(`${items.length} bookmarks built from headings · ${NOT_UNDOABLE}`, reply, t0) && this.state.meta)
+      this.recheck({ meta: { ...this.state.meta, bookmarks: items.length } });
+  }
+
+  // ---------- untagged content ----------
+
+  async scanUntagged(page: number): Promise<UntaggedItem[]> {
+    const reply = await this.request({ cmd: "untagged", page });
+    const items = (reply.ok ? (reply.data as UntaggedItem[]) : []) ?? [];
+    const untagged = new Map(this.state.untagged);
+    untagged.set(page, items);
+    this.recheck({ untagged });
+    return items;
+  }
+
+  highlightContent(page: number, paths: number[][]) {
+    this.host.send({ cmd: "highlight", page, paths });
+  }
+
+  async tagContent(page: number, paths: number[][], type: string) {
+    if (!paths.length) return;
+    const parent = this.contentParent();
+    if (!parent) return this.fail("The document has no top-level tag to add content to");
+    const before = this.insertBeforeFor(page);
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "tagContent", page, paths, type, parent, before });
+    if (!this.report(`Tagged ${paths.length} item(s) as ${type} · ${NOT_UNDOABLE}`, reply, t0)) return;
+    await this.scanUntagged(page);
+  }
+
+  async artifactContent(page: number, paths: number[][], subtype = "") {
+    if (!paths.length) return;
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "artifactContent", page, paths, subtype });
+    if (!this.report(`${paths.length} item(s) marked as artifact · ${NOT_UNDOABLE}`, reply, t0)) return;
+    await this.scanUntagged(page);
+  }
+
+  /** New content goes into the focused container, or the Document tag. */
+  private contentParent(): number {
+    const { idx, focus } = this.state;
+    const containers = new Set(["Document", "Part", "Art", "Sect", "Div", "BlockQuote", "TD", "TH", "LBody", "Caption", "Note"]);
+    if (focus !== null) {
+      const chain = [focus, ...ancestors(idx, focus)];
+      const c = chain.find((x) => containers.has(effectiveType(idx.byId.get(x)!)));
+      if (c) return c;
+    }
+    return this.state.tree[0]?.id ?? 0;
+  }
+
+  /** Keeps new tags in page order: before the first top-level child that starts on a later page. */
+  private insertBeforeFor(page: number): number {
+    const parent = this.contentParent();
+    const kids = this.state.idx.byId.get(parent)?.k ?? [];
+    return kids.find((k) => (k.pg ?? -1) > page)?.id ?? 0;
+  }
+
+  // ---------- checking and reports ----------
+
+  async fullCheck() {
+    const t0 = performance.now();
+    const [meta, fonts] = await Promise.all([this.request({ cmd: "getMeta" }), this.request({ cmd: "fonts" })]);
+    this.recheck({
+      meta: meta.ok ? (meta.data as DocMeta) : this.state.meta,
+      fonts: fonts.ok ? (fonts.data as FontInfo[]) : this.state.fonts,
+      fullChecked: true,
+    });
+    const errors = this.state.issues.filter((i) => i.severity === "error").length;
+    this.set({ status: { text: `Full check: ${errors} errors, ${this.state.issues.length - errors} warnings`, kind: "info", ms: Math.round(performance.now() - t0) } });
+  }
+
+  setProfile(profile: ProfileId) {
+    this.set({ profile });
+  }
+
+  setManual(id: string, status: ManualStatus, note?: string) {
+    const prev = this.state.manual[id] ?? { status: "untested", note: "" };
+    this.set({ manual: { ...this.state.manual, [id]: { status, note: note ?? prev.note } } });
+  }
+
+  async saveReport(reviewer = "") {
+    if (!this.state.fullChecked) await this.fullCheck();
+    const html = buildReport({
+      docName: this.state.doc.name ?? "document.pdf",
+      profile: this.state.profile,
+      issues: this.state.issues,
+      idx: this.state.idx,
+      meta: this.state.meta,
+      manual: this.state.manual,
+      version: this.state.version,
+      reviewer,
+    });
+    const base = (this.state.doc.name ?? "document").replace(/\.pdf$/i, "");
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+    const reply = await this.request({ cmd: "saveFile", kind: "reports", name: `${base}-${this.state.profile}-${stamp}.html`, content: html, open: true });
+    if (reply.ok) this.info(`Report saved: ${(reply.data as { path?: string })?.path ?? ""}`);
+    else this.fail(`Report not saved: ${reply.error}`);
+    return reply;
+  }
+
+  async cheatSheet() {
+    const reply = await this.request({ cmd: "saveFile", kind: "reports", name: "keyboard-cheat-sheet.html", content: buildCheatSheet(this.state.keymap, this.state.version), open: true });
+    if (reply.ok) this.info("Cheat sheet opened in your browser; print it with Ctrl+P");
+    else this.fail(`Cheat sheet not saved: ${reply.error}`);
+  }
+
+  // ---------- bulk ----------
+
+  async contentInfo(first = 0, last = (this.state.doc.pages ?? 1) - 1): Promise<ContentInfo[]> {
+    const reply = await this.request({ cmd: "contentInfo", first, last });
+    return reply.ok ? ((reply.data as ContentInfo[]) ?? []) : [];
+  }
+
+  async findHeaderFooters(scanPages = 50): Promise<RepeatGroup[]> {
+    const pages = this.state.doc.pages ?? 1;
+    const last = Math.min(pages, scanPages) - 1;
+    const info = await this.contentInfo(0, last);
+    const untagged = new Map<number, UntaggedItem[]>();
+    for (let pg = 0; pg <= last; pg++) untagged.set(pg, await this.scanUntagged(pg));
+    return findRepeats(info, untagged, last + 1);
+  }
+
+  async artifactGroups(groups: RepeatGroup[]) {
+    const ids = groups.flatMap((g) => g.ids).filter((id) => this.state.idx.byId.has(id));
+    if (ids.length) await this.artifact("Pagination", topLevel(this.state.idx, ids));
+    const pages = new Map<number, number[][]>();
+    for (const g of groups) for (const [pg, paths] of g.untagged) pages.set(pg, [...(pages.get(pg) ?? []), ...paths]);
+    for (const [pg, paths] of pages) await this.artifactContent(pg, paths, "Pagination");
+    this.info(`Marked ${ids.length} tags and ${[...pages.values()].reduce((a, p) => a + p.length, 0)} untagged items as header/footer artifacts`);
+  }
+
+  async sizeRows(): Promise<SizeRow[]> {
+    return sizeTable(await this.contentInfo(), this.state.idx);
+  }
+
+  async applySizes(rows: Array<{ ids: number[]; type: string }>) {
+    const items: Array<{ id: number; before: string; after: string }> = [];
+    for (const r of rows) {
+      if (!r.type) continue;
+      for (const id of r.ids) {
+        const n = this.state.idx.byId.get(id);
+        if (n && n.t !== r.type) items.push({ id, before: n.t, after: r.type });
+      }
+    }
+    if (!items.length) return this.info("Nothing to retag");
+    this.pushUndo({ kind: "type", items });
+    const groups = new Map<string, number[]>();
+    for (const i of items) groups.set(i.after, [...(groups.get(i.after) ?? []), i.id]);
+    for (const [t, ids] of groups) await this.applyTypes(ids, t);
+    this.info(`Retagged ${items.length} tags by font size (Ctrl+Z undoes)`);
+  }
+
+  async previewTemplate(tpl: FixTemplate): Promise<TemplateHit[]> {
+    return matchTemplate(tpl, await this.contentInfo());
+  }
+
+  async applyTemplate(hits: TemplateHit[]) {
+    const art = hits.filter((h) => h.rule.artifact).map((h) => h.id);
+    const byType = new Map<string, number[]>();
+    for (const h of hits) if (!h.rule.artifact && h.rule.type) byType.set(h.rule.type, [...(byType.get(h.rule.type) ?? []), h.id]);
+    const items: Array<{ id: number; before: string; after: string }> = [];
+    for (const [type, ids] of byType)
+      for (const id of ids) {
+        const n = this.state.idx.byId.get(id);
+        if (n && n.t !== type) items.push({ id, before: n.t, after: type });
+      }
+    if (items.length) {
+      this.pushUndo({ kind: "type", items });
+      for (const [type, ids] of byType) await this.applyTypes(ids.filter((id) => items.some((i) => i.id === id)), type);
+    }
+    for (const h of hits) {
+      if (h.rule.artifact) continue;
+      if (h.rule.alt) await this.setText(h.id, "alt", h.rule.alt);
+      if (h.rule.lang) await this.setText(h.id, "lang", h.rule.lang);
+    }
+    if (art.length) await this.artifact("", topLevel(this.state.idx, art.filter((id) => this.state.idx.byId.has(id))));
+    this.info(`Template applied to ${hits.length} tags`);
+  }
+
+  async listFiles(kind: "templates" | "profiles" | "reports", shared = false): Promise<{ folder: string; files: string[] }> {
+    const reply = await this.request({ cmd: "listFiles", kind, shared });
+    return (reply.data as { folder: string; files: string[] }) ?? { folder: "", files: [] };
+  }
+
+  async saveJson(kind: "templates" | "profiles", name: string, value: unknown, shared = false) {
+    const file = name.toLowerCase().endsWith(".json") ? name : `${name}.json`;
+    const reply = await this.request({ cmd: "saveFile", kind, name: file, content: JSON.stringify(value, null, 2), shared });
+    if (reply.ok) this.info(`Saved ${file}${shared ? " to the shared folder" : ""}`);
+    else this.fail(`Not saved: ${reply.error}`);
+    return reply.ok;
+  }
+
+  async loadText(kind: "templates" | "profiles", name: string, shared = false): Promise<string | null> {
+    const reply = await this.request({ cmd: "loadFile", kind, name, shared });
+    return reply.ok ? String((reply.data as { content?: string })?.content ?? "") : null;
+  }
+
+  /** A profile file bundles the checker profile and manual-check defaults for the team. */
+  async saveProfileFile(name: string, shared: boolean) {
+    return this.saveJson("profiles", name, { profile: this.state.profile, keymap: this.state.keymap.bindings }, shared);
+  }
+
+  async loadProfileFile(name: string, shared: boolean) {
+    const text = await this.loadText("profiles", name, shared);
+    if (text === null) return this.fail("Profile not found");
+    try {
+      const v = JSON.parse(text) as { profile?: ProfileId; keymap?: Record<string, string | null> };
+      const keymap = v.keymap ? mergeKeymap({ bindings: v.keymap }) : this.state.keymap;
+      this.set({ profile: v.profile ?? this.state.profile, keymap });
+      this.host.send({ cmd: "keys", chords: pageChords(keymap) });
+      this.info(`Profile ${name} loaded`);
+    } catch (e) {
+      this.fail(`Profile ${name} is not valid JSON: ${(e as Error).message}`);
+    }
+  }
+
+  async pickFolder(title: string): Promise<string | null> {
+    const reply = await this.request({ cmd: "pickFolder", title });
+    return reply.ok ? String((reply.data as { folder?: string })?.folder ?? "") || null : null;
+  }
+
+  async setSharedFolder(folder: string) {
+    const reply = await this.request({ cmd: "setSettings", sharedFolder: folder });
+    if (reply.ok) {
+      this.set({ settings: { sharedFolder: folder } });
+      this.info(folder ? `Shared folder set to ${folder}` : "Shared folder cleared");
+    } else this.fail(`Settings not saved: ${reply.error}`);
+  }
+
+  // ---------- batch ----------
+
+  async startBatch(folder: string, recursive: boolean) {
+    this.set({ batch: { running: true, folder, total: 0, rows: [], recursive } });
+    const req = this.nextReq++;
+    this.batchReq = req;
+    const reply = await new Promise<HostMessage>((resolve) => {
+      this.pending.set(req, { resolve, sentAt: performance.now() });
+      this.host.send({ cmd: "batch", folder, recursive, req });
+    });
+    if (!reply.ok) {
+      this.set({ batch: { ...this.state.batch, running: false } });
+      return this.fail(`Batch not started: ${reply.error}`);
+    }
+    const total = Number((reply.data as { total?: number })?.total ?? 0);
+    this.set({ batch: { ...this.state.batch, total }, status: { text: `Checking ${total} files…`, kind: "info" } });
+  }
+
+  cancelBatch() {
+    this.host.send({ cmd: "batchCancel" });
+  }
+
+  private onBatchItem(m: HostMessage) {
+    if (Number(m.req) !== this.batchReq) return;
+    const file = String(m.file ?? "");
+    const short = file.split(/[\\/]/).pop() ?? file;
+    let row: BatchRow;
+    if (!m.ok) row = { file: short, ok: false, error: String(m.error ?? "Could not open"), issues: [] };
+    else {
+      const doc = m.doc as DocInfo;
+      const idx = indexTree(doc.tree ?? []);
+      const issues = runChecks(idx, { meta: m.meta as DocMeta, fonts: m.fonts as FontInfo[], name: short, tagged: doc.tagged });
+      row = { file: short, ok: true, pages: doc.pages, tagged: doc.tagged, issues };
+    }
+    this.set({ batch: { ...this.state.batch, rows: [...this.state.batch.rows, row], total: Number(m.total ?? this.state.batch.total) } });
+  }
+
+  async saveBatchReport() {
+    const b = this.state.batch;
+    const html = buildBatchReport(b.rows, this.state.profile, b.folder, this.state.version);
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+    const reply = await this.request({ cmd: "saveFile", kind: "reports", name: `batch-${this.state.profile}-${stamp}.html`, content: html, open: true });
+    if (reply.ok) this.info(`Batch report saved: ${(reply.data as { path?: string })?.path ?? ""}`);
+    else this.fail(`Batch report not saved: ${reply.error}`);
+  }
+
+  // ---------- undo ----------
+
+  private async replay(e: UndoEntry, reverse: boolean) {
+    switch (e.kind) {
+      case "type": {
+        const groups = new Map<string, number[]>();
+        for (const i of e.items) {
+          const t = reverse ? i.before : i.after;
+          groups.set(t, [...(groups.get(t) ?? []), i.id]);
+        }
+        for (const [t, ids] of groups) await this.applyTypes(ids, t);
+        const first = e.items[0].id;
+        if (this.state.idx.byId.has(first)) this.selectOnly(first);
+        return;
+      }
+      case "text":
+        await this.applyText(e.id, e.field, reverse ? e.before : e.after);
+        this.selectOnly(e.id);
+        return;
+      case "move":
+        await this.applyMove(e.id, reverse ? e.from : e.to);
+        this.selectOnly(e.id, { scrollPage: false });
+        return;
+      case "artifact": {
+        const t0 = performance.now();
+        if (reverse) {
+          const reply = await this.request({ cmd: "undoArtifact", token: e.token });
+          if (this.report("Artifact undone; tags restored", reply, t0) && this.state.idx.byId.has(e.ids[0])) this.selectOnly(e.ids[0]);
+        } else {
+          const reply = await this.request({ cmd: "artifact", ids: e.ids, subtype: e.subtype });
+          if (this.report("Marked as artifact again", reply, t0)) e.token = Number((reply.data as { token?: number })?.token ?? 0);
+        }
+        return;
+      }
+      case "wrap": {
+        const t0 = performance.now();
+        if (reverse) {
+          const reply = await this.request({ cmd: "unwrap", id: e.id });
+          if (this.report(`${e.type} wrapper removed`, reply, t0) && this.state.idx.byId.has(e.ids[0])) this.selectOnly(e.ids[0]);
+        } else {
+          const reply = await this.request({ cmd: "create", type: e.type, parent: e.parent, before: e.before, ids: e.ids });
+          if (this.report(`Wrapped in ${e.type} again`, reply, t0)) e.id = Number((reply.data as { id?: number })?.id ?? 0);
+        }
+        return;
+      }
+      case "attr":
+        await this.setAttr(e.id, e.key, reverse ? e.before : e.after, false);
+        return;
+      case "meta":
+        await this.setMeta(reverse ? e.before : e.after, false);
+        return;
+      case "tooltip":
+        await this.setTooltip(e.name, reverse ? e.before : e.after, false);
+        return;
+      case "role":
+        await this.setRole(e.from, reverse ? e.before : e.after, false);
+        return;
     }
   }
 
   private async undo() {
     const e = this.undoStack.pop();
-    if (!e) return this.set({ status: { text: "Nothing to undo", kind: "info" } });
+    if (!e) return this.info("Nothing to undo");
     this.redoStack.push(e);
     this.set({ canUndo: this.undoStack.length > 0, canRedo: true });
     await this.replay(e, true);
@@ -513,7 +1220,7 @@ export class Engine {
 
   private async redo() {
     const e = this.redoStack.pop();
-    if (!e) return this.set({ status: { text: "Nothing to redo", kind: "info" } });
+    if (!e) return this.info("Nothing to redo");
     this.undoStack.push(e);
     this.set({ canUndo: true, canRedo: this.redoStack.length > 0 });
     await this.replay(e, false);
