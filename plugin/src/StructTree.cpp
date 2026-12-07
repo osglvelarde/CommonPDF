@@ -150,6 +150,7 @@ void StructTree::detach() {
     hasRoleMap_ = false;
     pageIndex_.clear();
     pageBoxes_.clear();
+    artifactUndo_.clear();
 }
 
 bool StructTree::resolve(CosID id, PDSElement& out) {

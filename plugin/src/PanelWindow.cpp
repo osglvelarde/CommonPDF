@@ -47,12 +47,7 @@ private:
     LONG ref_ = 1;
 };
 
-std::wstring widen(const std::string& utf8) {
-    std::u16string u = utf::utf8ToUtf16(utf8);
-    return std::wstring(u.begin(), u.end());
-}
-
-std::string narrow(const wchar_t* w) {
+std::string narrowZ(const wchar_t* w) {
     if (!w) return std::string();
     size_t n = wcslen(w);
     return utf::utf16ToUtf8(reinterpret_cast<const char16_t*>(w), n);
@@ -219,7 +214,7 @@ void PanelWindow::onControllerCreated(ICoreWebView2Controller* controller) {
         [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
             LPWSTR raw = nullptr;
             if (SUCCEEDED(args->TryGetWebMessageAsString(&raw)) && raw) {
-                std::string msg = narrow(raw);
+                std::string msg = narrowZ(raw);
                 CoTaskMemFree(raw);
                 if (onMessage_) onMessage_(msg);
             }
@@ -259,7 +254,7 @@ void PanelWindow::onControllerCreated(ICoreWebView2Controller* controller) {
 
     std::string html;
     if (!readFile(htmlPath_, html)) {
-        lastError_ = "Panel file not found: " + narrow(htmlPath_.c_str());
+        lastError_ = "Panel file not found: " + narrowZ(htmlPath_.c_str());
         log::error(lastError_);
         webview_->NavigateToString(L"<p style='font-family:sans-serif'>Panel files are missing. Reinstall the plug-in.</p>");
         return;
