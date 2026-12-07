@@ -1,0 +1,7 @@
+{
+  "bindings": {
+    "h": "tag:H1",
+    "shift+f": "tag:Formula",
+    "0": null
+  }
+}

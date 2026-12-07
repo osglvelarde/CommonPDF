@@ -1,0 +1,10 @@
+build/
+dist/
+panel/node_modules/
+panel/dist/
+panel/test-results/
+panel/playwright-report/
+third_party/acrobat-sdk/
+third_party/webview2/
+third_party/case-shim/
+third_party/*.nupkg

@@ -1,0 +1,232 @@
+export type ActionId = string;
+
+export interface ActionInfo {
+  id: ActionId;
+  label: string;
+  group: "Navigate" | "Tag" | "Edit" | "Structure" | "Check" | "App";
+  /** Panel-only actions are not forwarded from Acrobat's page view. */
+  panelOnly?: boolean;
+}
+
+/** Tag shortcuts; any other standard type is reachable through the command palette. */
+export const TAG_KEYS: Record<string, string> = {
+  p: "P",
+  "1": "H1",
+  "2": "H2",
+  "3": "H3",
+  "4": "H4",
+  "5": "H5",
+  "6": "H6",
+  f: "Figure",
+  c: "Caption",
+  l: "L",
+  i: "LI",
+  "shift+l": "Lbl",
+  b: "LBody",
+  t: "Table",
+  r: "TR",
+  d: "TD",
+  "shift+d": "TH",
+  s: "Span",
+  "shift+s": "Sect",
+  "0": "Div",
+  q: "BlockQuote",
+  n: "Note",
+};
+
+export const DEFAULT_BINDINGS: Record<string, ActionId> = {
+  j: "next",
+  k: "prev",
+  "shift+j": "extendNext",
+  "shift+k": "extendPrev",
+  u: "parent",
+  e: "editAlt",
+  enter: "editAlt",
+  "shift+e": "editActual",
+  g: "editLang",
+  a: "artifact",
+  "alt+up": "moveUp",
+  "alt+down": "moveDown",
+  "alt+left": "moveOut",
+  "alt+right": "moveIn",
+  ".": "repeat",
+  x: "nextIssue",
+  "shift+x": "prevIssue",
+  "ctrl+z": "undo",
+  "ctrl+y": "redo",
+  "ctrl+shift+z": "redo",
+  "/": "palette",
+  "?": "help",
+  f6: "focusPage",
+  f5: "refresh",
+  "ctrl+alt+t": "toggleTagMode",
+  up: "rowUp",
+  down: "rowDown",
+  left: "collapse",
+  right: "expand",
+  home: "first",
+  end: "last",
+  space: "toggleExpand",
+  ...Object.fromEntries(Object.entries(TAG_KEYS).map(([k, t]) => [k, `tag:${t}`])),
+};
+
+const BASE_ACTIONS: ActionInfo[] = [
+  { id: "next", label: "Next tag", group: "Navigate" },
+  { id: "prev", label: "Previous tag", group: "Navigate" },
+  { id: "extendNext", label: "Extend selection down", group: "Navigate" },
+  { id: "extendPrev", label: "Extend selection up", group: "Navigate" },
+  { id: "parent", label: "Go to parent tag", group: "Navigate" },
+  { id: "rowUp", label: "Previous visible row", group: "Navigate", panelOnly: true },
+  { id: "rowDown", label: "Next visible row", group: "Navigate", panelOnly: true },
+  { id: "collapse", label: "Collapse / go to parent", group: "Navigate", panelOnly: true },
+  { id: "expand", label: "Expand / go to first child", group: "Navigate", panelOnly: true },
+  { id: "toggleExpand", label: "Expand or collapse", group: "Navigate", panelOnly: true },
+  { id: "first", label: "First tag", group: "Navigate", panelOnly: true },
+  { id: "last", label: "Last tag", group: "Navigate", panelOnly: true },
+  { id: "editAlt", label: "Edit alternate text", group: "Edit" },
+  { id: "editActual", label: "Edit actual text", group: "Edit" },
+  { id: "editLang", label: "Edit language", group: "Edit" },
+  { id: "editTitle", label: "Edit title", group: "Edit" },
+  { id: "artifact", label: "Mark as artifact (Phase 1)", group: "Edit" },
+  { id: "repeat", label: "Repeat last action on next tag", group: "Edit" },
+  { id: "undo", label: "Undo", group: "Edit" },
+  { id: "redo", label: "Redo", group: "Edit" },
+  { id: "moveUp", label: "Move tag up", group: "Structure" },
+  { id: "moveDown", label: "Move tag down", group: "Structure" },
+  { id: "moveOut", label: "Move tag out of its parent", group: "Structure" },
+  { id: "moveIn", label: "Move tag into previous sibling", group: "Structure" },
+  { id: "nextIssue", label: "Next issue", group: "Check" },
+  { id: "prevIssue", label: "Previous issue", group: "Check" },
+  { id: "palette", label: "Command palette", group: "App" },
+  { id: "help", label: "Keyboard shortcuts", group: "App" },
+  { id: "focusPage", label: "Switch focus to the page", group: "App" },
+  { id: "refresh", label: "Reload tag tree", group: "App" },
+  { id: "toggleTagMode", label: "Tag Mode on/off", group: "App" },
+];
+
+export function actionInfo(id: ActionId): ActionInfo | undefined {
+  if (id.startsWith("tag:")) return { id, label: `Tag as ${id.slice(4)}`, group: "Tag" };
+  return BASE_ACTIONS.find((a) => a.id === id);
+}
+
+export function allActions(tagTypes: readonly string[]): ActionInfo[] {
+  return [...BASE_ACTIONS, ...tagTypes.map((t) => actionInfo(`tag:${t}`)!)];
+}
+
+export interface Keymap {
+  bindings: Record<string, ActionId>;
+}
+
+/**
+ * keymap.json format: {"bindings": {"h": "tag:H1", "1": null}} — a null value
+ * removes a default binding.
+ */
+export function mergeKeymap(override: unknown): Keymap {
+  const bindings: Record<string, ActionId> = { ...DEFAULT_BINDINGS };
+  const o = override as { bindings?: Record<string, ActionId | null> } | null;
+  if (o && typeof o === "object" && o.bindings && typeof o.bindings === "object") {
+    for (const [chord, action] of Object.entries(o.bindings)) {
+      const c = normalizeChord(chord);
+      if (action === null) delete bindings[c];
+      else if (typeof action === "string") bindings[c] = action;
+    }
+  }
+  return { bindings };
+}
+
+export function normalizeChord(chord: string): string {
+  const parts = chord.toLowerCase().split("+").map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return "";
+  const key = parts[parts.length - 1] === "" ? "+" : parts[parts.length - 1];
+  const mods = new Set(parts.slice(0, -1));
+  let out = "";
+  if (mods.has("ctrl") || mods.has("control")) out += "ctrl+";
+  if (mods.has("alt")) out += "alt+";
+  if (mods.has("shift")) out += "shift+";
+  return out + key;
+}
+
+const NAMED: Record<string, string> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  Escape: "escape",
+  Enter: "enter",
+  Tab: "tab",
+  " ": "space",
+  Backspace: "backspace",
+  Delete: "delete",
+  Home: "home",
+  End: "end",
+  PageUp: "pageup",
+  PageDown: "pagedown",
+};
+
+export interface KeyLike {
+  key: string;
+  code?: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey?: boolean;
+}
+
+/**
+ * Same normalization as the plug-in's page-view handler: letters are
+ * lower-case with an explicit shift+, punctuation is the produced character
+ * (so "?" works on any keyboard layout), and AltGr (Ctrl+Alt) is ignored for
+ * punctuation.
+ */
+export function chordFromEvent(e: KeyLike): string {
+  let ctrl = e.ctrlKey || !!e.metaKey;
+  let alt = e.altKey;
+  let shift = e.shiftKey;
+  let base: string;
+  if (NAMED[e.key]) base = NAMED[e.key];
+  else if (/^F\d{1,2}$/.test(e.key)) base = e.key.toLowerCase();
+  else if (e.key.length === 1) {
+    const ch = e.key;
+    if (/[a-z]/i.test(ch)) base = ch.toLowerCase();
+    else if (/[0-9]/.test(ch)) {
+      base = ch;
+      shift = false;
+    } else {
+      if (ctrl && alt) {
+        ctrl = false;
+        alt = false;
+      }
+      shift = false;
+      base = ch;
+    }
+    // Ctrl+letter on some layouts reports the letter in e.code only.
+    if (ctrl && e.code?.startsWith("Key") && !/[a-z]/i.test(ch)) base = e.code.slice(3).toLowerCase();
+  } else {
+    return "";
+  }
+  let out = "";
+  if (ctrl) out += "ctrl+";
+  if (alt) out += "alt+";
+  if (shift) out += "shift+";
+  return out + base;
+}
+
+export function describeChord(chord: string): string {
+  return chord
+    .split("+")
+    .map((p) => (p.length === 1 ? p.toUpperCase() : p === "ctrl" ? "Ctrl" : p === "alt" ? "Alt" : p === "shift" ? "Shift" : p[0].toUpperCase() + p.slice(1)))
+    .join("+");
+}
+
+/** Chords the plug-in should intercept on the page view while Tag Mode is on. */
+export function pageChords(km: Keymap): string[] {
+  return Object.entries(km.bindings)
+    .filter(([, action]) => !actionInfo(action)?.panelOnly)
+    .map(([chord]) => chord);
+}
+
+export function chordsFor(km: Keymap, action: ActionId): string[] {
+  return Object.entries(km.bindings)
+    .filter(([, a]) => a === action)
+    .map(([c]) => c);
+}
