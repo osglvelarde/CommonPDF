@@ -597,7 +597,7 @@ export class DemoHost implements Host {
         this.changed();
         break;
       case "saveFile": {
-        const path = `C:\\Users\\you\\AppData\\Roaming\\Remediate\\${msg.kind}\\${msg.name}`;
+        const path = `C:\\Users\\you\\AppData\\Local\\AcroRemediate\\${msg.kind}\\${msg.name}`;
         this.state.files.set(`${msg.kind}/${msg.name}`, String(msg.content ?? ""));
         if (msg.open) this.state.lastOpened = path;
         this.changed();
@@ -612,7 +612,7 @@ export class DemoHost implements Host {
       case "listFiles": {
         const prefix = `${msg.kind}/`;
         const files = [...this.state.files.keys()].filter((k) => k.startsWith(prefix) && k.endsWith(".json")).map((k) => k.slice(prefix.length));
-        done(true, [], undefined, { data: { folder: `C:\\Users\\you\\AppData\\Roaming\\Remediate\\${msg.kind}`, files } });
+        done(true, [], undefined, { data: { folder: `C:\\Users\\you\\AppData\\Local\\AcroRemediate\\${msg.kind}`, files } });
         break;
       }
       case "openFolder":

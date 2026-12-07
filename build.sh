@@ -63,10 +63,26 @@ build_panel() {
     echo "panel: panel/dist/index.html"
 }
 
+# Optional Authenticode signing on Linux: set REMEDIATE_SIGN_PFX (and REMEDIATE_SIGN_PASS).
+# On Windows use tools/sign.ps1 instead.
+sign_file() {
+    local file="$1"
+    [ -n "${REMEDIATE_SIGN_PFX:-}" ] || return 0
+    need osslsigncode
+    osslsigncode sign -pkcs12 "$REMEDIATE_SIGN_PFX" ${REMEDIATE_SIGN_PASS:+-pass "$REMEDIATE_SIGN_PASS"} \
+        -n "Remediate for Acrobat" -t "${REMEDIATE_SIGN_TIMESTAMP:-http://timestamp.digicert.com}" -h sha256 \
+        -in "$file" -out "$file.signed"
+    mv "$file.signed" "$file"
+    echo "signed: $file"
+}
+
 build_installer() {
     need makensis
     mkdir -p "$DIST"
+    sign_file "$BUILD/plugin/x64/Remediate.api"
+    sign_file "$BUILD/plugin/x86/Remediate.api"
     makensis -V2 -DVERSION="$VERSION" -DROOT="$ROOT" -DOUTFILE="$DIST/Remediate-Setup-$VERSION.exe" installer/remediate.nsi
+    sign_file "$DIST/Remediate-Setup-$VERSION.exe"
     echo "installer: $DIST/Remediate-Setup-$VERSION.exe"
 }
 

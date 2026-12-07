@@ -896,9 +896,9 @@ export class Engine {
 
   async tagContent(page: number, paths: number[][], type: string) {
     if (!paths.length) return;
-    const parent = this.contentParent();
+    const parent = this.contentParent(page);
     if (!parent) return this.fail("The document has no top-level tag to add content to");
-    const before = this.insertBeforeFor(page);
+    const before = this.insertBeforeFor(parent, page);
     const t0 = performance.now();
     const reply = await this.request({ cmd: "tagContent", page, paths, type, parent, before });
     if (!this.report(`Tagged ${paths.length} item(s) as ${type} · ${NOT_UNDOABLE}`, reply, t0)) return;
@@ -913,11 +913,11 @@ export class Engine {
     await this.scanUntagged(page);
   }
 
-  /** New content goes into the focused container, or the Document tag. */
-  private contentParent(): number {
+  /** New content goes into the focused container when it is on the same page, otherwise the top-level tag. */
+  private contentParent(page: number): number {
     const { idx, focus } = this.state;
     const containers = new Set(["Document", "Part", "Art", "Sect", "Div", "BlockQuote", "TD", "TH", "LBody", "Caption", "Note"]);
-    if (focus !== null) {
+    if (focus !== null && idx.byId.get(focus)?.pg === page) {
       const chain = [focus, ...ancestors(idx, focus)];
       const c = chain.find((x) => containers.has(effectiveType(idx.byId.get(x)!)));
       if (c) return c;
@@ -926,8 +926,7 @@ export class Engine {
   }
 
   /** Keeps new tags in page order: before the first top-level child that starts on a later page. */
-  private insertBeforeFor(page: number): number {
-    const parent = this.contentParent();
+  private insertBeforeFor(parent: number, page: number): number {
     const kids = this.state.idx.byId.get(parent)?.k ?? [];
     return kids.find((k) => (k.pg ?? -1) > page)?.id ?? 0;
   }

@@ -39,6 +39,7 @@ VIAddVersionKey "LegalCopyright" "Internal use"
 
 Var AcrobatExe
 Var Arch
+Var SharedFolder
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install ${PRODUCT} ${VERSION}"
@@ -54,8 +55,8 @@ Var Arch
 
 !define MUI_FINISHPAGE_TITLE "Remediate is installed"
 !define MUI_FINISHPAGE_TEXT "Start Adobe Acrobat Pro and open a tagged PDF.$\r$\n$\r$\n  Ctrl+Alt+P  show or hide the Remediate panel$\r$\n  Ctrl+Alt+T  Tag Mode (tag with single keys on the page)$\r$\n  ?  all shortcuts$\r$\n$\r$\nIf the Remediate menu does not appear, make sure Edit > Preferences > General > 'Use only certified plug-ins' is turned off."
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\Remediate\README.txt"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the quick start"
+!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\Remediate\Keyboard cheat sheet.html"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the printable keyboard cheat sheet"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -122,6 +123,42 @@ Function .onInit
     ${GetParent} $AcrobatExe $0
     StrCpy $INSTDIR "$0\plug_ins"
   ${EndIf}
+  ; IT deployment: Remediate-Setup.exe /S /SHARED=\\server\remediation\shared
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/SHARED=" $SharedFolder
+  ${If} ${Errors}
+    StrCpy $SharedFolder ""
+  ${EndIf}
+FunctionEnd
+
+; Escapes backslashes and quotes for a JSON string.
+Function JsonEscape
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $1 ""
+  StrCpy $2 0
+  loop:
+    StrCpy $3 $0 1 $2
+    StrCmp $3 "" done
+    StrCmp $3 "\" 0 +3
+      StrCpy $1 "$1\\"
+      Goto next
+    StrCmp $3 '"' 0 +3
+      StrCpy $1 '$1\"'
+      Goto next
+    StrCpy $1 "$1$3"
+  next:
+    IntOp $2 $2 + 1
+    Goto loop
+  done:
+  StrCpy $0 $1
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
 FunctionEnd
 
 Function ValidateDir
@@ -170,6 +207,16 @@ Section "Remediate plug-in" SecMain
   ${EndIf}
   File "/oname=README.txt" "${ROOT}\installer\README.txt"
   File "${ROOT}\installer\keymap.sample.json"
+  File "/oname=Keyboard cheat sheet.html" "${ROOT}\panel\dist\cheat-sheet.html"
+  ${If} $SharedFolder != ""
+    Push $SharedFolder
+    Call JsonEscape
+    Pop $0
+    FileOpen $1 "$INSTDIR\Remediate\settings.default.json" w
+    FileWrite $1 '{"sharedFolder":"$0"}'
+    FileClose $1
+    DetailPrint "Shared folder: $SharedFolder"
+  ${EndIf}
   SetOutPath "$INSTDIR\Remediate\panel"
   File "${ROOT}\panel\dist\index.html"
 
@@ -217,6 +264,8 @@ Section "Uninstall"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\keymap.sample.json"
+  Delete "$INSTDIR\Keyboard cheat sheet.html"
+  Delete "$INSTDIR\settings.default.json"
   Delete "$INSTDIR\panel\index.html"
   RMDir "$INSTDIR\panel"
   Delete "$INSTDIR\Uninstall Remediate.exe"

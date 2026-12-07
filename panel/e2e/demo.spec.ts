@@ -1,57 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const panelHtml = pathToFileURL(path.join(here, "..", "dist", "index.html")).href;
-const videoDir = process.env.VIDEO_DIR ?? path.join(here, "..", "test-results", "video");
-const size = { width: 1400, height: 860 };
-const pause = Number(process.env.STEP_PAUSE ?? 450);
-
-const cursorScript = `
-  window.addEventListener("DOMContentLoaded", () => {
-    const c = document.createElement("div");
-    c.id = "__cursor";
-    Object.assign(c.style, {
-      position: "fixed", left: "0px", top: "0px", width: "18px", height: "18px", borderRadius: "50%",
-      background: "rgba(255,170,0,0.55)", border: "2px solid #c77700", pointerEvents: "none",
-      zIndex: "2147483647", transform: "translate(-50%,-50%)", transition: "left 60ms, top 60ms"
-    });
-    document.body.appendChild(c);
-    const k = document.createElement("div");
-    k.id = "__keys";
-    Object.assign(k.style, {
-      position: "fixed", left: "16px", bottom: "16px", padding: "6px 12px", borderRadius: "6px",
-      background: "rgba(20,24,33,0.85)", color: "#fff", font: "600 15px Segoe UI, sans-serif",
-      pointerEvents: "none", zIndex: "2147483647", opacity: "0", transition: "opacity 150ms"
-    });
-    document.body.appendChild(k);
-    let t;
-    window.addEventListener("mousemove", (e) => { c.style.left = e.clientX + "px"; c.style.top = e.clientY + "px"; }, true);
-    window.addEventListener("keydown", (e) => {
-      if (["Control", "Alt", "Shift"].includes(e.key)) return;
-      const parts = [];
-      if (e.ctrlKey) parts.push("Ctrl"); if (e.altKey) parts.push("Alt"); if (e.shiftKey && e.key.length > 1) parts.push("Shift");
-      parts.push(e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key);
-      k.textContent = "Key: " + parts.join("+");
-      k.style.opacity = "1"; clearTimeout(t); t = setTimeout(() => (k.style.opacity = "0"), 900);
-    }, true);
-  });
-`;
-
-async function key(page: Page, chord: string) {
-  await page.keyboard.press(chord);
-  await page.waitForTimeout(pause);
-}
-
-async function clickBox(page: Page, text: string) {
-  const box = page.locator(".box", { hasText: text }).first();
-  await box.hover();
-  await page.waitForTimeout(pause / 2);
-  await box.click();
-  await page.waitForTimeout(pause);
-}
+import { clickBox, cursorScript, key, panelHtml, pause, size, videoDir } from "./helpers";
 
 const focusedRow = (page: Page) => page.locator(".row.focused");
 

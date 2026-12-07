@@ -241,9 +241,10 @@ std::vector<std::vector<ASInt32>> pathsOf(const json::Value& v) {
 
 std::wstring settingsPath() { return log::dataDir() + L"\\settings.json"; }
 
+// Per-user settings win; settings.default.json next to the plug-in is written by the installer (/SHARED=).
 void loadSettings() {
     std::string text;
-    if (!readFile(settingsPath(), text)) return;
+    if (!readFile(settingsPath(), text) && !readFile(moduleDir() + L"\\settings.default.json", text)) return;
     try {
         json::Value v = json::parse(text);
         gApp->sharedFolder = v["sharedFolder"].asString();

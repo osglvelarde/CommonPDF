@@ -1,11 +1,11 @@
 {
   "name": "remediate-panel",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite-node scripts/cheatsheet.ts dist/cheat-sheet.html $npm_package_version",
     "test": "vitest run",
     "e2e": "playwright test"
   },
