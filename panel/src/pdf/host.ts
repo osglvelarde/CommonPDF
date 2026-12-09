@@ -92,6 +92,7 @@ export class PdfHost implements Host {
   private listeners = new Set<Listener>();
   private snaps = new Map<number, Snapshot>();
   private nextSnap = 1;
+  private lazyAfter = new Map<number, number>();
   private batchCancel = false;
   private batchReq = 0;
 
@@ -140,7 +141,7 @@ export class PdfHost implements Host {
   private updateTitle() {
     const d = this.doc;
     this.native.setTitle(d ? `${d.dirty ? "• " : ""}${d.name} — CommonPDF` : "CommonPDF");
-    (window as unknown as { __dirty?: boolean }).__dirty = !!d?.dirty;
+    (globalThis as { __dirty?: boolean }).__dirty = !!d?.dirty;
   }
 
   async open(path: string): Promise<void> {
@@ -148,6 +149,7 @@ export class PdfHost implements Host {
     const model = await PdfModel.load(bytes);
     this.doc = { path, name: baseName(path), model, renderBytes: bytes, dirty: false };
     this.snaps.clear();
+    this.lazyAfter.clear();
     this.view = { selected: 0, contentHl: null, marks: new Map(), untagged: new Map(), version: this.view.version + 1 };
     this.settings.recent = [path, ...this.settings.recent.filter((p) => p !== path)].slice(0, 12);
     void this.saveSettings();
@@ -246,12 +248,17 @@ export class PdfHost implements Host {
     return { data, doc: this.docMessage() };
   }
 
-  /** Runs an edit that the engine undoes by restoring snapshots. */
+  /**
+   * Runs an edit that the engine undoes by restoring snapshots. The "after" snapshot is
+   * taken when the edit is undone: undo is last-in first-out, so the state then is the state right after the edit.
+   */
   private snapped(fn: () => unknown): { before: number; after: number; result: unknown } {
     const before = this.takeSnap();
     const result = fn();
     this.touch();
-    return { before, after: this.takeSnap(), result };
+    const after = this.nextSnap++;
+    this.lazyAfter.set(before, after);
+    return { before, after, result };
   }
 
   private untaggedView(page: number): UntaggedItem[] {
@@ -326,7 +333,7 @@ export class PdfHost implements Host {
       case "move":
         this.model().move(Number(msg.id), Number(msg.parent ?? 0), Number(msg.before ?? 0));
         this.touch();
-        return this.withTree();
+        return {};
       case "artifact": {
         const s = this.snapped(() => this.model().artifact(msg.ids as number[], String(msg.subtype ?? "")));
         if (msg.ids && (msg.ids as number[]).includes(this.view.selected)) this.view.selected = 0;
@@ -334,8 +341,14 @@ export class PdfHost implements Host {
       }
       case "undoArtifact":
       case "restore": {
-        const snap = this.snaps.get(Number(msg.token ?? msg.snap));
+        const token = Number(msg.token ?? msg.snap);
+        const snap = this.snaps.get(token);
         if (!snap) throw new ModelError("That change is too old to undo");
+        const after = this.lazyAfter.get(token);
+        if (after !== undefined) {
+          this.snaps.set(after, this.model().snapshot());
+          this.lazyAfter.delete(token);
+        }
         this.model().restore(snap);
         this.touch();
         return this.withTree();
