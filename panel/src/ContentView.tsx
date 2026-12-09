@@ -17,6 +17,7 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
   useEffect(() => {
     let live = true;
     setLoading(true);
+    engine.setContentPick(0, []);
     void engine.scanUntagged(page).then(() => live && setLoading(false));
     setCursor(0);
     setMarked(new Set());
@@ -35,10 +36,18 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
 
   useEffect(() => {
     if (!items) return;
-    engine.highlightContent(page, targets.map((i) => items[i].path));
+    const paths = targets.map((i) => items[i].path);
+    engine.highlightContent(page, paths);
+    engine.setContentPick(page, paths);
   }, [engine, page, items, targets]);
 
-  useEffect(() => () => engine.highlightContent(0, []), [engine]);
+  useEffect(
+    () => () => {
+      engine.highlightContent(0, []);
+      engine.setContentPick(0, []);
+    },
+    [engine],
+  );
 
   useEffect(() => {
     if (items && cursor >= items.length) setCursor(Math.max(0, items.length - 1));

@@ -6,6 +6,7 @@ import { chordFromEvent } from "./keymap";
 import { baseName } from "./native";
 import { checkForUpdate, type UpdateOffer } from "./update";
 import { Panel } from "./Panel";
+import { Ribbon } from "./Ribbon";
 import { focusTree } from "./Properties";
 import { toView, type PdfHost, type ViewRect } from "./pdf/host";
 import { useEngine } from "./useEngine";
@@ -206,59 +207,42 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
   };
 
   const showUntagged = state.view === "content";
+  const zoomOut = () => {
+    setFitWidth(false);
+    setZoom((z) => ZOOMS[Math.max(0, ZOOMS.findIndex((x) => x >= z - 0.001) - 1)] ?? z);
+  };
+  const zoomIn = () => {
+    setFitWidth(false);
+    setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.findIndex((x) => x > z + 0.001))] ?? z);
+  };
 
   return (
     <div className="app" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
-      <header className="app-bar" role="toolbar" aria-label="File">
-        <span className="brand">CommonPDF</span>
-        <button onClick={() => void openDialog()} title="Open a PDF (Ctrl+O)" data-testid="open">
-          Open
-        </button>
-        <button onClick={() => void save(false)} disabled={!doc} title="Save (Ctrl+S)" data-testid="save">
-          Save
-        </button>
-        <button onClick={() => void save(true)} disabled={!doc} title="Save as (Ctrl+Shift+S)" data-testid="save-as">
-          Save as…
-        </button>
-        <button onClick={() => void closeDoc()} disabled={!doc} title="Close (Ctrl+W)">
-          Close
-        </button>
-        <span className="sep" />
-        {doc && (
-          <>
-            <button onClick={() => { setFitWidth(false); setZoom((z) => ZOOMS[Math.max(0, ZOOMS.findIndex((x) => x >= z - 0.001) - 1)] ?? z); }} title="Zoom out (Ctrl+-)" aria-label="Zoom out">
-              −
-            </button>
-            <span className="zoom" data-testid="zoom">{fitWidth ? "Fit" : `${Math.round(zoom * 100)}%`}</span>
-            <button onClick={() => { setFitWidth(false); setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.findIndex((x) => x > z + 0.001))] ?? z); }} title="Zoom in (Ctrl+=)" aria-label="Zoom in">
-              +
-            </button>
-            <button onClick={() => setFitWidth(true)} className={fitWidth ? "on" : ""} title="Fit width (Ctrl+0)">
-              Fit width
-            </button>
-            <span className="pageno" data-testid="page-indicator">
-              Page {current + 1} / {doc.model.pages.length}
-            </span>
-          </>
-        )}
-        <span className="spacer" />
-        <button
-          className={offer ? "update" : ""}
-          data-testid="update"
-          disabled={updating}
-          title={offer ? `Install CommonPDF ${offer.version} and restart` : "Check for a new version"}
-          onClick={() => void runUpdate()}
-        >
-          {updateLabel ?? (offer ? `Update to ${offer.version}` : "Updates")}
-        </button>
-        {doc && (
-          <span className="file" title={doc.path} data-testid="file-name">
-            {doc.dirty && <span className="dirty" data-testid="dirty" aria-label="Unsaved changes">●</span>}
-            {doc.name}
-          </span>
-        )}
-        {busy && <span className="busy">{busy}</span>}
-      </header>
+      <Ribbon
+        engine={engine}
+        state={state}
+        file={{
+          docOpen: !!doc,
+          docName: doc?.name,
+          docPath: doc?.path,
+          dirty: !!doc?.dirty,
+          pageLabel: doc ? `Page ${current + 1} / ${doc.model.pages.length}` : null,
+          zoomLabel: doc ? (fitWidth ? "Fit" : `${Math.round(zoom * 100)}%`) : null,
+          fitWidth,
+          busy,
+          offer,
+          updating,
+          updateLabel,
+          onOpen: () => void openDialog(),
+          onSave: () => void save(false),
+          onSaveAs: () => void save(true),
+          onClose: () => void closeDoc(),
+          onZoomIn: zoomIn,
+          onZoomOut: zoomOut,
+          onFit: () => setFitWidth(true),
+          onUpdate: () => void runUpdate(),
+        }}
+      />
       {error && (
         <div className="app-error" role="alert" data-testid="app-error" onClick={() => setError(null)}>
           {error}
@@ -424,7 +408,7 @@ function PageView({ host, pdf, zoom, fitWidth, view, pageRef, showUntagged, onCu
         if (!chord) return;
         if (chord === "f6") {
           e.preventDefault();
-          focusTree();
+          focusTree(true);
           return;
         }
         if (host.pageKey(chord)) e.preventDefault();

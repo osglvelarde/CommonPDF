@@ -78,6 +78,7 @@ test("shows an update when GitHub has a newer installer", async ({ page }) => {
     }),
   );
   await openApp(page);
+  await page.getByRole("tab", { name: "Settings" }).click();
   const button = page.getByTestId("update");
   await expect(button).toHaveText("Update to 9.9.9");
   await button.hover();

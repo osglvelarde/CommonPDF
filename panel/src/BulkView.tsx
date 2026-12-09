@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parseTemplate, type FixTemplate, type RepeatGroup, type SizeRow, type TemplateHit } from "./bulk";
 import { issuesFor } from "./checks";
 import type { Engine, EngineState } from "./engine";
@@ -13,9 +13,27 @@ const SAMPLE_TEMPLATE: FixTemplate = {
   ],
 };
 
-function Section({ title, children, open = false, testId }: { title: string; children: React.ReactNode; open?: boolean; testId?: string }) {
+function Section({
+  title,
+  children,
+  open = false,
+  testId,
+  section,
+  forceOpen = false,
+}: {
+  title: string;
+  children: React.ReactNode;
+  open?: boolean;
+  testId?: string;
+  section?: string;
+  forceOpen?: boolean;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (forceOpen) ref.current?.setAttribute("open", "");
+  }, [forceOpen]);
   return (
-    <details className="bulk-section" open={open} data-testid={testId}>
+    <details ref={ref} className="bulk-section" open={open} data-testid={testId} data-section={section}>
       <summary>{title}</summary>
       <div className="bulk-body">{children}</div>
     </details>
@@ -368,7 +386,7 @@ export function BulkView({ engine, state }: { engine: Engine; state: EngineState
       <Section title="Fix templates" testId="bulk-templates">
         <Templates engine={engine} state={state} />
       </Section>
-      <Section title="Batch: check a folder" testId="bulk-batch">
+      <Section title="Batch: check a folder" testId="bulk-batch" section="batch" forceOpen={state.toolSection === "batch"}>
         <BatchCheck engine={engine} state={state} />
       </Section>
       <Section title="Team settings, profiles and cheat sheet" testId="bulk-settings">

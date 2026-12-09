@@ -96,9 +96,9 @@ function engineBeginFromUi(engine: Engine, field: TextField) {
   engine.run(actionFor(field), "panel");
 }
 
-export function focusTree() {
+export function focusTree(force = false) {
   requestAnimationFrame(() => {
-    if (document.activeElement?.closest("[data-testid=pageview]")) return;
+    if (!force && document.activeElement?.closest("[data-testid=pageview]")) return;
     document.querySelector<HTMLElement>("[data-testid=tree]")?.focus();
   });
 }
@@ -107,7 +107,7 @@ export function Properties({ engine, state }: { engine: Engine; state: EngineSta
   const node = state.focus !== null ? state.idx.byId.get(state.focus) : undefined;
   if (!node) {
     return (
-      <section className="props empty" aria-label="Properties">
+      <section className="props empty" aria-label="Properties" data-section="properties">
         <p>
           Press <kbd>J</kbd> to go to the first tag.
         </p>
@@ -117,7 +117,7 @@ export function Properties({ engine, state }: { engine: Engine; state: EngineSta
   const issues = state.issuesById.get(node.id) ?? [];
   const multi = state.selection.length > 1;
   return (
-    <section className="props" aria-label="Properties" data-testid="properties">
+    <section className="props" aria-label="Properties" data-testid="properties" data-section="properties">
       <div className="props-head">
         <label htmlFor="field-type">Type</label>
         <select

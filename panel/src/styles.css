@@ -307,3 +307,47 @@ progress { width: 100%; }
 .recent li .name { color: var(--text); font-weight: 600; }
 .recent li .path { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty-state button.primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 4px; padding: 6px 14px; }
+
+/* Remediation ribbon. Sits above the page and the panel. */
+.ribbon { flex: none; background: #e7eef6; color: #1d2330; border-bottom: 1px solid #c5d0dc; user-select: none; }
+.ribbon .qa { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 2px 8px; background: #e7eef6; }
+.ribbon .qa .brand { font-weight: 700; color: #12285c; margin-right: 6px; letter-spacing: 0.02em; }
+.ribbon .qa button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid transparent; background: transparent; border-radius: 3px; padding: 2px 6px; font-size: 12px; color: #1d2330; }
+.ribbon .qa button:hover:not(:disabled) { background: #d9e4f0; }
+.ribbon .qa button:disabled, .ribbon .qa button[aria-disabled="true"] { color: #8a92a1; }
+.ribbon .qa .glyph { width: 14px; height: 14px; }
+.ribbon .qa .sep { width: 1px; height: 16px; background: #c5d0dc; margin: 0 3px; }
+.ribbon .qa .zoom { min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; color: #5b6474; font-size: 12px; }
+.ribbon .qa .pageno { color: #5b6474; font-variant-numeric: tabular-nums; font-size: 12px; }
+.ribbon .qa .spacer { flex: 1; }
+.ribbon .qa .file { font-weight: 600; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.ribbon .qa .dirty { color: var(--hl); margin-right: 4px; }
+.ribbon .qa .busy { color: var(--accent); font-size: 12px; }
+.ribbon .qa button.on { background: #d5e4f7; border-color: #9eb6d4; }
+.ribbon-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; background: #e7eef6; }
+.ribbon-tabs [role="tab"] { border: 1px solid transparent; background: transparent; color: #1d2330; padding: 4px 12px 3px; border-radius: 4px 4px 0 0; font-size: 12px; }
+.ribbon-tabs [role="tab"]:hover { background: rgba(255, 255, 255, 0.45); }
+.ribbon-tabs [role="tab"][aria-selected="true"] { background: #f4f7fb; border-color: #b7c3d0; border-bottom-color: #f4f7fb; margin-bottom: -1px; font-weight: 650; position: relative; z-index: 1; }
+.ribbon-body { display: flex; align-items: stretch; gap: 0; height: 84px; background: #f4f7fb; border-top: 1px solid #b7c3d0; overflow-x: auto; overflow-y: hidden; }
+.ribbon-fill { flex: 1 0 12px; }
+.rgroup { display: flex; flex-direction: column; justify-content: space-between; flex: none; padding: 4px 8px 2px; border-right: 1px solid #d5dee8; }
+.rgroup .cmds { display: flex; align-items: flex-start; gap: 4px; flex: 1; }
+.rgroup .cmds.wrap { flex-wrap: wrap; max-width: 280px; }
+.rgroup .cap { text-align: center; font-size: 10px; line-height: 14px; color: #5b6474; padding-top: 2px; }
+.rbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid #c5d0dc; background: #fff; color: #1d2330; border-radius: 3px; padding: 1px 6px; min-height: 20px; font-size: 11px; line-height: 1.15; white-space: nowrap; }
+.rbtn:hover:not([aria-disabled="true"]) { background: #e7f0ff; border-color: #8eb0dc; }
+.rbtn[aria-disabled="true"] { color: #8a92a1; background: #f7f9fc; border-color: #e1e6ee; }
+.rbtn.on { background: #d5e4f7; border-color: #1f6feb; }
+.rbtn.primary { flex-direction: column; width: 72px; height: 56px; min-height: 56px; padding: 3px 4px; white-space: normal; text-align: center; overflow: hidden; }
+.rbtn .glyph { width: 14px; height: 14px; flex: none; }
+.rbtn.primary .glyph { width: 20px; height: 20px; }
+.rbtn.primary.update { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
+.rbtn.menu { min-width: 92px; }
+.hgrid { display: grid; grid-template-columns: repeat(3, 30px); gap: 2px; }
+.hgrid .rbtn { min-width: 0; padding: 0; height: 22px; }
+.stack { display: flex; flex-direction: column; gap: 2px; }
+.stack .rbtn { min-width: 42px; }
+.rmenu { position: fixed; z-index: 40; max-height: min(320px, 60vh); overflow: auto; background: #fff; border: 1px solid #b7c3d0; box-shadow: 0 8px 24px rgba(20, 32, 51, 0.16); padding: 4px 0; }
+.rmenu [role="menuitem"] { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 3px 12px; font-size: 12px; color: #1d2330; }
+.rmenu [role="menuitem"].active, .rmenu [role="menuitem"]:hover { background: #d9e7ff; }
+.ribbon button:focus-visible, .rmenu [role="menuitem"]:focus-visible { outline: 2px solid #1f6feb; outline-offset: 1px; }

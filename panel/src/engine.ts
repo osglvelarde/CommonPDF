@@ -97,6 +97,12 @@ export interface EngineState {
   searchOpen: boolean;
   /** Bumped to move keyboard focus into the search box. */
   searchTick: number;
+  /** Untagged content the Content view is targeting. Insert Tag uses this only while that view is active. */
+  contentPick: { page: number; paths: number[][] } | null;
+  /** Section the Windows ribbon asked the current view to show. */
+  toolSection: string | null;
+  /** data-testid of the control to focus after opening a tool. */
+  toolFocus: string | null;
   settings: { sharedFolder: string };
   batch: BatchState;
   fullChecked: boolean;
@@ -165,6 +171,9 @@ export class Engine {
       orderOverlay: false,
       searchOpen: false,
       searchTick: 0,
+      contentPick: null,
+      toolSection: null,
+      toolFocus: null,
       settings: { sharedFolder: "" },
       batch: { running: false, folder: "", total: 0, rows: [], recursive: false },
       fullChecked: false,
@@ -474,7 +483,7 @@ export class Engine {
       case "readingOrder": return this.toggleOrderOverlay();
       case "search":
         this.setView("tags");
-        return this.set({ searchOpen: true, searchTick: this.state.searchTick + 1 });
+        return this.set({ searchOpen: true, searchTick: this.state.searchTick + 1, toolSection: "search" });
       case "fullCheck": void this.fullCheck(); return;
       case "saveReport": void this.saveReport(); return;
       case "cheatSheet": void this.cheatSheet(); return;
@@ -516,7 +525,7 @@ export class Engine {
   }
 
   setView(view: ViewId) {
-    const patch: Partial<EngineState> = { view, overlay: null, editing: null };
+    const patch: Partial<EngineState> = { view, overlay: null, editing: null, toolSection: null, toolFocus: null, searchOpen: false };
     if (view === "table") {
       const t = this.tableFor(this.state.focus);
       if (t !== null) patch.tableId = t;
@@ -526,8 +535,38 @@ export class Engine {
     if (view === "document" && !this.state.meta) void this.loadMeta();
   }
 
+  /** Opens an existing view and, when asked, scrolls to one of its sections. */
+  openTool(view: ViewId, section: string | null = null, focusId: string | null = null) {
+    this.setView(view);
+    if (section || focusId) this.set({ toolSection: section, toolFocus: focusId });
+  }
+
+  /** Remembers the untagged items the Content view is targeting. An empty list clears it. */
+  setContentPick(page: number, paths: number[][]) {
+    const next = paths.length ? { page, paths: paths.map((p) => [...p]) } : null;
+    const prev = this.state.contentPick;
+    if (!next && !prev) return;
+    if (next && prev && prev.page === next.page && JSON.stringify(prev.paths) === JSON.stringify(next.paths)) return;
+    this.set({ contentPick: next });
+  }
+
+  /**
+   * Inserts a tag for the untagged content targeted in the Content view.
+   * Uses the same tagContent operation as the Content view's tag keys.
+   */
+  async insertRole(type: string) {
+    if (!this.state.doc.open) return this.info("Open a PDF first");
+    const pick = this.state.view === "content" ? this.state.contentPick : null;
+    if (!pick?.paths.length) return this.info("Select untagged content to insert a tag. Use Convert Tag to change an existing tag.");
+    if (!this.state.doc.tagged) {
+      await this.initTags();
+      if (!this.state.doc.tagged) return;
+    }
+    await this.tagContent(pick.page, pick.paths, type);
+  }
+
   closeSearch() {
-    this.set({ searchOpen: false });
+    this.set({ searchOpen: false, toolSection: this.state.toolSection === "search" ? null : this.state.toolSection });
   }
 
   setTable(id: number | null) {
@@ -927,6 +966,8 @@ export class Engine {
     const reply = await this.request({ cmd: "tagContent", page, paths, type, parent, before });
     if (!this.report(this.snapLabel(`Tagged ${paths.length} item(s) as ${type}`, reply), reply, t0)) return;
     await this.scanUntagged(page);
+    const id = Number((reply.data as { id?: number } | undefined)?.id ?? 0);
+    if (id && this.state.idx.byId.has(id)) this.selectOnly(id);
   }
 
   async artifactContent(page: number, paths: number[][], subtype = "") {

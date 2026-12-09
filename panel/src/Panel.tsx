@@ -30,7 +30,8 @@ export function Panel({ engine }: { engine: Engine }) {
       const chord = chordFromEvent(e);
       if (!chord) return;
       const action = engine.state.keymap.bindings[chord];
-      if (isTextInput(e.target)) {
+      const inRibbon = e.target instanceof HTMLElement && !!e.target.closest("[data-ribbon-field]");
+      if (isTextInput(e.target) || inRibbon) {
         if (chord === "f6" || (action?.startsWith("view:") && chord.startsWith("alt+"))) {
           e.preventDefault();
           engine.run(action ?? "focusPage");
@@ -54,8 +55,34 @@ export function Panel({ engine }: { engine: Engine }) {
   }, [engine]);
 
   useEffect(() => {
-    if (state.view === "tags" && !state.overlay && !state.editing && !state.searchOpen) focusTree();
-  }, [state.overlay, state.editing, state.view, state.searchOpen]);
+    if (state.view === "tags" && !state.overlay && !state.editing && !state.searchOpen && !state.toolSection) focusTree();
+  }, [state.overlay, state.editing, state.view, state.searchOpen, state.toolSection]);
+
+  useEffect(() => {
+    if (!state.toolSection || state.toolSection === "search") return;
+    let cancelled = false;
+    let timer = 0;
+    let tries = 0;
+    const go = () => {
+      if (cancelled) return;
+      const root = document.querySelector<HTMLElement>(`[data-section="${state.toolSection}"]`);
+      const target = state.toolFocus ? document.querySelector<HTMLElement>(`[data-testid="${state.toolFocus}"]`) : null;
+      if (!root && !target) {
+        if (tries++ < 20) timer = window.setTimeout(go, 50);
+        return;
+      }
+      (root ?? target)?.scrollIntoView({ block: "nearest" });
+      const focusable =
+        target ??
+        (root && (root.matches("input, select, button, summary, [tabindex]") ? root : root.querySelector<HTMLElement>("input, select, button, summary, [tabindex]")));
+      focusable?.focus();
+    };
+    timer = window.setTimeout(go, 40);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [state.toolSection, state.toolFocus, state.view]);
 
   const ready = state.connected && state.doc.open;
 

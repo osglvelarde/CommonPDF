@@ -77,7 +77,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         </ul>
       )}
 
-      <section>
+      <section data-section="meta">
         <h3>Document</h3>
         <label className="row-field">
           <span>Title</span>
@@ -111,7 +111,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         </div>
       </section>
 
-      <section>
+      <section data-section="bookmarks">
         <h3>Bookmarks</h3>
         <p className="sub">
           {m.bookmarks ? `${m.bookmarks} bookmarks.` : "No bookmarks."} {outline.length} headings in the tag tree.
@@ -134,7 +134,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         </div>
       </section>
 
-      <section>
+      <section data-section="roles">
         <h3>Role map</h3>
         {customTypes.length ? (
           <table className="grid">
@@ -176,7 +176,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         )}
       </section>
 
-      <section>
+      <section data-section="fields">
         <h3>Form fields</h3>
         {m.fields.length ? (
           <table className="grid">
@@ -207,7 +207,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         <p className="sub">Tab order follows the tag tree once structure tab order is set above.</p>
       </section>
 
-      <section>
+      <section data-section="fonts">
         <h3>Fonts</h3>
         {state.fonts ? (
           <ul className="plain">

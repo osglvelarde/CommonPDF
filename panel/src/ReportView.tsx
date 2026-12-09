@@ -63,7 +63,7 @@ export function ReportView({ engine, state }: { engine: Engine; state: EngineSta
 
   return (
     <div className="view report-view" data-testid="report-view">
-      <div className="view-head">
+      <div className="view-head" data-section="checker">
         <select aria-label="Standard" value={state.profile} data-testid="profile" onChange={(e) => engine.setProfile(e.target.value as ProfileId)}>
           {PROFILES.map((p) => (
             <option key={p.id} value={p.id}>
@@ -86,7 +86,7 @@ export function ReportView({ engine, state }: { engine: Engine; state: EngineSta
           {verdict.failed ? ` · ${verdict.failed} failed` : ""}
         </span>
       </div>
-      <div className="report-list" tabIndex={0} ref={listRef} onKeyDown={onKey} role="listbox" aria-label="Checks" data-testid="report-list"
+      <div className="report-list" tabIndex={0} ref={listRef} onKeyDown={onKey} role="listbox" aria-label="Checks" data-testid="report-list" data-section="results"
         aria-activedescendant={current ? `rr-${cursor}` : undefined}>
         <h3>Automatic checks</h3>
         {grouped.length === 0 && <p className="ok-text">No automatic issues for this standard.</p>}
