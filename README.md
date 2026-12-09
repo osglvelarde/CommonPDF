@@ -37,6 +37,29 @@ There is also a portable zip: unzip it anywhere and run `CommonPDF.exe`.
 Both need the Microsoft Edge WebView2 Runtime, which is included with Windows 11 and
 current Windows 10.
 
+## Updates
+
+The toolbar has an **Updates** button. On startup CommonPDF checks for a newer
+installer. When it finds one the button turns into **Update to x.y.z**. Clicking it
+downloads the installer, closes the app, installs over this copy, and reopens it.
+Unsaved work is discarded after a confirmation. Your settings, templates and backups
+in `%LOCALAPPDATA%\CommonPDF` stay.
+
+The check looks in two places:
+
+- **GitHub releases** of `osglvelarde/CommonPDF`. This works when the repository is
+  public. It is private today, so the app cannot see those releases.
+- **The shared folder** (Bulk → Team settings). Put the new installer there next to
+  a `CommonPDF-latest.json` file:
+
+```json
+{ "version": "0.4.0", "file": "CommonPDF-Setup-0.4.0.exe" }
+```
+
+The file name has to be exactly `CommonPDF-Setup-` plus the version plus `.exe`.
+CommonPDF only downloads installers from this repository's GitHub releases, and
+only runs a file with that name.
+
 ## Keyboard
 
 | Keys | Action |
@@ -64,7 +87,7 @@ Everything per user lives in `%LOCALAPPDATA%\CommonPDF`:
 `backups` (a copy of each file before its first save) and `commonpdf.log`.
 
 - **Shared folder:** set it in **Bulk → Team settings**, or install with
-  `CommonPDF-Setup-0.3.0.exe /S /SHARED=\\server\remediation\shared`.
+  `CommonPDF-Setup-0.3.1.exe /S /SHARED=\\server\remediation\shared`.
 - `/NOASSOC` skips the "Remediate with CommonPDF" entry on PDF files.
 - **Signing:** set `REMEDIATE_SIGN_PFX` (and `REMEDIATE_SIGN_PASS`) before
   `./build.sh app` to sign the exe and installer with osslsigncode, or use

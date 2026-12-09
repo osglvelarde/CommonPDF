@@ -4,7 +4,7 @@ import { baseName, joinPath, type NativeApi } from "../native";
 import type { BBox } from "./interp";
 import { ModelError, PdfModel, viewSize, type PageInfo, type Snapshot } from "./model";
 
-export const APP_VERSION = "0.3.0";
+export const APP_VERSION = "0.3.1";
 
 /** A rectangle as fractions of the displayed page, y from the top. */
 export interface ViewRect {

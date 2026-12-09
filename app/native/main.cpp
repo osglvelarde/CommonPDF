@@ -7,14 +7,17 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
+#include <winhttp.h>
 
 #include "WebView2.h"
 #include "remediate/json.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef COMMONPDF_VERSION
@@ -262,6 +265,8 @@ private:
     void finishSelftest(int code, const std::string& text);
     void resize();
     bool requestClose();
+    void beginInstall(int64_t id, const std::wstring& installerPath);
+    void beginDownload(int64_t id, const std::wstring& url);
     HRESULT serveFile(ICoreWebView2WebResourceRequestedEventArgs* args);
 
     std::string dialog(bool save, const std::wstring& name);
@@ -281,8 +286,24 @@ private:
     std::string error_;
     std::set<std::wstring> allowed_;
     bool allowClose_ = false;
+    bool updateBusy_ = false;
     DWORD closeAsked_ = 0;
 };
+
+const UINT WM_UPDATE = WM_APP + 7;
+
+struct UpdateMsg {
+    int64_t id;
+    bool done;
+    bool ok;
+    uint64_t got;
+    uint64_t total;
+    std::string error;
+};
+
+void postUpdate(HWND hwnd, UpdateMsg* msg) {
+    if (!PostMessageW(hwnd, WM_UPDATE, 0, reinterpret_cast<LPARAM>(msg))) delete msg;
+}
 
 void App::log(const std::string& text) {
     ensureDir(dataDir_);
@@ -631,6 +652,295 @@ void App::reply(int64_t id, bool ok, const std::string& resultJson, const std::s
     post(out);
 }
 
+// ---------- updates ----------
+
+struct CrackedUrl {
+    std::wstring host;
+    std::wstring path;
+    INTERNET_PORT port;
+};
+
+bool crackUrl(const std::wstring& url, CrackedUrl& out) {
+    URL_COMPONENTS uc{};
+    wchar_t host[256] = {0};
+    wchar_t path[4096] = {0};
+    wchar_t extra[8192] = {0};
+    uc.dwStructSize = sizeof(uc);
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 255;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 4095;
+    uc.lpszExtraInfo = extra;
+    uc.dwExtraInfoLength = 8191;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) return false;
+    out.host = host;
+    out.path = std::wstring(path) + extra;
+    out.port = uc.nPort ? uc.nPort : INTERNET_DEFAULT_HTTPS_PORT;
+    return !out.host.empty() && !out.path.empty();
+}
+
+bool versionTriplet(const std::wstring& ver) {
+    int dots = 0;
+    if (ver.empty() || ver.front() == L'.' || ver.back() == L'.') return false;
+    for (wchar_t c : ver) {
+        if (c == L'.') {
+            dots++;
+            continue;
+        }
+        if (c < L'0' || c > L'9') return false;
+    }
+    return dots == 2;
+}
+
+bool isSetupUrl(const std::wstring& url) {
+    const std::wstring prefix = L"https://github.com/osglvelarde/CommonPDF/releases/download/v";
+    if (url.rfind(prefix, 0) != 0) return false;
+    std::wstring rest = url.substr(prefix.size());
+    size_t slash = rest.find(L'/');
+    if (slash == std::wstring::npos) return false;
+    std::wstring ver = rest.substr(0, slash);
+    return versionTriplet(ver) && rest.substr(slash + 1) == L"CommonPDF-Setup-" + ver + L".exe";
+}
+
+bool isInstallerName(const std::wstring& name) {
+    const std::wstring prefix = L"CommonPDF-Setup-";
+    if (name.rfind(prefix, 0) != 0 || !endsWithI(name, L".exe")) return false;
+    return versionTriplet(name.substr(prefix.size(), name.size() - prefix.size() - 4));
+}
+
+bool allowedDownloadHost(const std::wstring& host) {
+    std::wstring h = lower(host);
+    return h == L"github.com" || h == L"objects.githubusercontent.com" || h == L"release-assets.githubusercontent.com" ||
+           h == L"github-releases.githubusercontent.com";
+}
+
+std::wstring resolveUrl(const std::wstring& base, const std::wstring& loc) {
+    if (loc.rfind(L"https://", 0) == 0 || loc.rfind(L"http://", 0) == 0) return loc;
+    CrackedUrl u;
+    if (!crackUrl(base, u)) return loc;
+    if (!loc.empty() && loc[0] == L'/') return L"https://" + u.host + loc;
+    return loc;
+}
+
+std::wstring psQuote(const std::wstring& s) {
+    std::wstring out = L"'";
+    for (wchar_t c : s) out += c == L'\'' ? L"''" : std::wstring(1, c);
+    return out + L"'";
+}
+
+// Waits for this process to exit, runs the installer silently over this copy, then reopens CommonPDF.
+std::string launchUpdater(const std::wstring& installer, const std::wstring& dataDir, const std::wstring& installDir) {
+    if (installer.find(L'\'') != std::wstring::npos || installer.find(L'\n') != std::wstring::npos)
+        return "The installer path can't be used";
+    HANDLE h = CreateFileW(installer.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return "Can't read the installer (error " + std::to_string(GetLastError()) + ")";
+    LARGE_INTEGER sz{};
+    GetFileSizeEx(h, &sz);
+    char mz[2] = {0};
+    DWORD got = 0;
+    ReadFile(h, mz, 2, &got, nullptr);
+    CloseHandle(h);
+    if (sz.QuadPart < 100 * 1024 || sz.QuadPart > 256LL * 1024 * 1024) return "The installer file is an unexpected size";
+    if (mz[0] != 'M' || mz[1] != 'Z') return "The downloaded file is not a Windows program";
+
+    std::wstring body;
+    body += L"Start-Sleep -Seconds 3\r\n";
+    body += L"$psi = New-Object System.Diagnostics.ProcessStartInfo\r\n";
+    body += L"$psi.FileName = " + psQuote(installer) + L"\r\n";
+    body += L"$psi.Arguments = " + psQuote(L"/S /D=" + installDir) + L"\r\n";
+    body += L"$psi.UseShellExecute = $true\r\n";
+    body += L"$p = [Diagnostics.Process]::Start($psi)\r\n";
+    body += L"if ($p) { $p.WaitForExit() }\r\n";
+    body += L"Start-Process -FilePath " + psQuote(installDir + L"\\CommonPDF.exe") + L"\r\n";
+    std::string bytes;
+    bytes.push_back(static_cast<char>(0xFF));
+    bytes.push_back(static_cast<char>(0xFE));
+    for (wchar_t c : body) {
+        bytes.push_back(static_cast<char>(c & 0xFF));
+        bytes.push_back(static_cast<char>((c >> 8) & 0xFF));
+    }
+    ensureDir(dataDir);
+    std::wstring script = dataDir + L"\\update.ps1";
+    std::string err = writeAll(script, bytes);
+    if (!err.empty()) return err;
+
+    wchar_t sys[MAX_PATH] = {0};
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring ps = std::wstring(sys) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    std::wstring cmd = L"\"" + ps + L"\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB;
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi)) {
+        flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi))
+            return "Couldn't start the installer (error " + std::to_string(GetLastError()) + "). It was saved at " + narrow(installer);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return {};
+}
+
+// Downloads a release installer, following redirects only to GitHub's own hosts.
+std::string downloadInstaller(HWND hwnd, int64_t id, const std::wstring& startUrl, const std::wstring& dest) {
+    HINTERNET ses = WinHttpOpen(L"CommonPDF", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) return "Couldn't start the download (error " + std::to_string(GetLastError()) + ")";
+    WinHttpSetTimeouts(ses, 10000, 15000, 30000, 180000);
+    std::wstring url = startUrl;
+    std::string error = "The download was redirected too many times";
+    for (int hop = 0; hop < 6; ++hop) {
+        CrackedUrl u;
+        if (!crackUrl(url, u) || !allowedDownloadHost(u.host)) {
+            error = "The download left GitHub, so it was stopped";
+            break;
+        }
+        HINTERNET con = WinHttpConnect(ses, u.host.c_str(), u.port, 0);
+        if (!con) {
+            error = "Couldn't connect to " + narrow(u.host);
+            break;
+        }
+        HINTERNET req = WinHttpOpenRequest(con, L"GET", u.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        if (!req) {
+            WinHttpCloseHandle(con);
+            error = "Couldn't start the request";
+            break;
+        }
+        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
+        BOOL sent = WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr);
+        DWORD status = 0;
+        DWORD sz = sizeof(status);
+        if (sent)
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+        if (!sent || status == 0) {
+            error = "Download failed (error " + std::to_string(GetLastError()) + ")";
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(con);
+            break;
+        }
+        if (status >= 300 && status < 400) {
+            wchar_t loc[8192] = {0};
+            DWORD n = sizeof(loc);
+            if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &n, WINHTTP_NO_HEADER_INDEX)) {
+                error = "The download redirect had no address";
+                WinHttpCloseHandle(req);
+                WinHttpCloseHandle(con);
+                break;
+            }
+            url = resolveUrl(url, loc);
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(con);
+            continue;
+        }
+        if (status != 200) {
+            error = "Download failed (HTTP " + std::to_string(status) + ")";
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(con);
+            break;
+        }
+        uint64_t total = 0;
+        wchar_t len[32] = {0};
+        DWORD n = sizeof(len);
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, len, &n, WINHTTP_NO_HEADER_INDEX)) total = _wcstoui64(len, nullptr, 10);
+        if (total > 256LL * 1024 * 1024) {
+            error = "The installer is unexpectedly large";
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(con);
+            break;
+        }
+        ensureDir(parentDir(dest));
+        std::wstring tmp = dest + L".part";
+        HANDLE file = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            error = "Can't save the installer (error " + std::to_string(GetLastError()) + ")";
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(con);
+            break;
+        }
+        uint64_t got = 0;
+        uint64_t reported = 0;
+        bool failed = false;
+        for (;;) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(req, &avail)) {
+                failed = true;
+                break;
+            }
+            if (avail == 0) break;
+            if (avail > 1 << 20) avail = 1 << 20;
+            std::vector<char> buf(avail);
+            DWORD read = 0;
+            if (!WinHttpReadData(req, buf.data(), avail, &read) || read == 0) {
+                failed = true;
+                break;
+            }
+            DWORD put = 0;
+            if (!WriteFile(file, buf.data(), read, &put, nullptr) || put != read) {
+                failed = true;
+                break;
+            }
+            got += read;
+            if (got > 256LL * 1024 * 1024) {
+                failed = true;
+                break;
+            }
+            if (got - reported >= 64 * 1024) {
+                reported = got;
+                postUpdate(hwnd, new UpdateMsg{id, false, true, got, total, {}});
+            }
+        }
+        CloseHandle(file);
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(con);
+        if (failed || got < 100 * 1024) {
+            DeleteFileW(tmp.c_str());
+            error = failed ? "The download stopped before it finished" : "The downloaded file is too small";
+            break;
+        }
+        if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp.c_str());
+            error = "Couldn't save the installer (error " + std::to_string(GetLastError()) + ")";
+            break;
+        }
+        postUpdate(hwnd, new UpdateMsg{id, false, true, got, total ? total : got, {}});
+        error.clear();
+        break;
+    }
+    WinHttpCloseHandle(ses);
+    return error;
+}
+
+void App::beginInstall(int64_t id, const std::wstring& installerPath) {
+    updateBusy_ = true;
+    HWND hwnd = hwnd_;
+    std::wstring data = dataDir_;
+    std::wstring dir = exeDir();
+    std::thread([hwnd, id, installerPath, data, dir] {
+        std::string err = launchUpdater(installerPath, data, dir);
+        postUpdate(hwnd, new UpdateMsg{id, true, err.empty(), 0, 0, err});
+    }).detach();
+}
+
+void App::beginDownload(int64_t id, const std::wstring& url) {
+    updateBusy_ = true;
+    HWND hwnd = hwnd_;
+    std::wstring data = dataDir_;
+    std::wstring dir = exeDir();
+    std::wstring ver = url.substr(url.rfind(L"CommonPDF-Setup-"));
+    std::thread([hwnd, id, url, data, dir, ver] {
+        ensureDir(data + L"\\updates");
+        std::wstring dest = data + L"\\updates\\" + ver;
+        std::string err = downloadInstaller(hwnd, id, url, dest);
+        if (err.empty()) err = launchUpdater(dest, data, dir);
+        postUpdate(hwnd, new UpdateMsg{id, true, err.empty(), 0, 0, err});
+    }).detach();
+}
+
 void App::onMessage(const std::string& text) {
     Value m;
     try {
@@ -750,6 +1060,20 @@ void App::onMessage(const std::string& text) {
     } else if (op == "quit") {
         allowClose_ = true;
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    } else if (op == "applyUpdate") {
+        if (updateBusy_) return fail("An update is already running");
+        std::wstring url = str("url");
+        std::wstring path = str("path");
+        if (!url.empty()) {
+            if (!isSetupUrl(url)) return fail("That address is not a CommonPDF release installer");
+            log("update download " + narrow(url));
+            beginDownload(id, url);
+        } else {
+            std::wstring name = path.substr(path.find_last_of(L"\\/") == std::wstring::npos ? 0 : path.find_last_of(L"\\/") + 1);
+            if (!isInstallerName(name) || path.find(L"..") != std::wstring::npos) return fail("That file is not a CommonPDF installer");
+            log("update install " + narrow(path));
+            beginInstall(id, path);
+        }
     } else {
         fail("Unknown operation " + op);
     }
@@ -796,8 +1120,33 @@ LRESULT CALLBACK App::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
+        case WM_UPDATE: {
+            auto* m = reinterpret_cast<UpdateMsg*>(lp);
+            if (!m->done && self->web_) {
+                self->post("{\"type\":\"updateProgress\",\"id\":" + std::to_string(m->id) + ",\"received\":" + std::to_string(m->got) +
+                           ",\"total\":" + std::to_string(m->total) + "}");
+            } else if (m->done) {
+                self->updateBusy_ = false;
+                if (m->ok) {
+                    self->log("update installer started");
+                    self->reply(m->id, true, "null");
+                    self->allowClose_ = true;
+                    SetTimer(hwnd, 4, 700, nullptr);
+                } else {
+                    self->log("update failed: " + m->error);
+                    self->reply(m->id, false, "", m->error);
+                }
+            }
+            delete m;
+            return 0;
+        }
         case WM_TIMER:
             if (wp == 2) self->finishSelftest(8, "error: timed out waiting for the page");
+            if (wp == 4) {
+                KillTimer(hwnd, 4);
+                self->allowClose_ = true;
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
             if (wp == 3) {
                 wchar_t title[512] = {0};
                 GetWindowTextW(hwnd, title, 512);

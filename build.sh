@@ -69,7 +69,7 @@ build_app() {
         -DCOMMONPDF_VERSION="\"$VERSION\"" -isystem third_party/case-shim/x64 -isystem "$WV2/include" -Icore/include -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
         app/native/main.cpp core/src/json.cpp core/src/utf.cpp "$out/app.res" -o "$out/CommonPDF.exe" \
         -static -static-libgcc -static-libstdc++ -mwindows \
-        -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -luser32 -lgdi32 -ladvapi32 -lcomdlg32
+        -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -luser32 -lgdi32 -ladvapi32 -lcomdlg32 -lwinhttp
     x86_64-w64-mingw32-strip "$out/CommonPDF.exe"
     cp "$WV2/x64/WebView2Loader.dll" "$out/"
     cp panel/dist/index.html "$out/ui/index.html"

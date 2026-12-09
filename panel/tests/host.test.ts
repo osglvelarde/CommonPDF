@@ -52,6 +52,7 @@ class MemoryNative implements NativeApi {
     this.title = t;
   }
   log() {}
+  async applyUpdate() {}
   onCloseRequest() {}
   quit() {}
 }

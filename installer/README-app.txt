@@ -33,5 +33,11 @@ Limits of this version
   - Page appearance is never changed: CommonPDF edits tags, artifacts,
     metadata, bookmarks and form tooltips only.
 
+Updates
+  The Updates button checks GitHub (when the repository is public) and the shared
+  folder. In the shared folder, put the installer next to CommonPDF-latest.json:
+    { "version": "0.4.0", "file": "CommonPDF-Setup-0.4.0.exe" }
+  Updating closes the app, installs over this copy and reopens it.
+
 Requires the Microsoft Edge WebView2 Runtime (included with Windows 11 and
 current Windows 10).

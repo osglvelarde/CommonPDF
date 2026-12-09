@@ -25,6 +25,11 @@ export interface NativeApi {
   openPath(path: string): Promise<void>;
   setTitle(title: string): void;
   log(text: string): void;
+  /**
+   * Downloads a GitHub release installer (url) or runs one already on disk (path),
+   * then closes this app so the installer can replace it. Reports bytes received.
+   */
+  applyUpdate(offer: { url: string; path: string }, onProgress?: (received: number, total: number) => void): Promise<void>;
   /** Called when the user closes the window; return false to keep it open. */
   onCloseRequest(cb: () => Promise<boolean>): void;
   quit(): void;
@@ -73,8 +78,13 @@ function windowsApi(): NativeApi | null {
   let next = 1;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let closeCb: (() => Promise<boolean>) | null = null;
+  let progressCb: ((received: number, total: number) => void) | null = null;
   api.addEventListener("message", (e) => {
-    const m = (typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply | { type: "closeRequest" };
+    const m = (typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply | { type: "closeRequest" } | { type: "updateProgress"; received: number; total: number };
+    if (m.type === "updateProgress") {
+      progressCb?.(Number(m.received) || 0, Number(m.total) || 0);
+      return;
+    }
     if (m.type === "closeRequest") {
       void (async () => {
         const ok = closeCb ? await closeCb() : true;
@@ -119,6 +129,12 @@ function windowsApi(): NativeApi | null {
     openPath: (path) => call<void>("openPath", { path }),
     setTitle: (title) => void call("setTitle", { title }),
     log: (text) => void call("log", { text }),
+    applyUpdate: (offer, onProgress) => {
+      progressCb = onProgress ?? null;
+      return call<void>("applyUpdate", { url: offer.url, path: offer.path }).finally(() => {
+        progressCb = null;
+      });
+    },
     onCloseRequest: (cb) => {
       closeCb = cb;
     },
@@ -145,9 +161,9 @@ export class BrowserApi implements NativeApi {
       const bytes = new Uint8Array(await r.arrayBuffer());
       const path = `/files/${baseName(file)}`;
       this.files.set(path, bytes);
-      return { version: "0.3.0-dev", dataDir: "/data", file: path };
+      return { version: "0.3.1-dev", dataDir: "/data", file: path };
     }
-    return { version: "0.3.0-dev", dataDir: "/data" };
+    return { version: "0.3.1-dev", dataDir: "/data" };
   }
 
   /** Adds a file to the in-memory file system (tests and drag-and-drop). */
@@ -252,6 +268,15 @@ export class BrowserApi implements NativeApi {
 
   log(text: string) {
     console.info(`[CommonPDF] ${text}`);
+  }
+
+  async applyUpdate(offer: { url: string; path: string }): Promise<void> {
+    if (offer.url && !navigator.webdriver) window.open(offer.url, "_blank");
+    throw new Error(
+      offer.path
+        ? "This browser build can't install updates. On Windows, CommonPDF downloads the installer and restarts itself."
+        : "This browser build can't install updates. The installer page was opened instead.",
+    );
   }
 
   onCloseRequest(cb: () => Promise<boolean>) {

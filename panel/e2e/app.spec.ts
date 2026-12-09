@@ -62,6 +62,30 @@ async function clickText(page: Page, text: string) {
   await page.waitForTimeout(pause);
 }
 
+test("shows an update when GitHub has a newer installer", async ({ page }) => {
+  await page.route("https://api.github.com/repos/osglvelarde/CommonPDF/releases/latest", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        tag_name: "v9.9.9",
+        assets: [
+          {
+            name: "CommonPDF-Setup-9.9.9.exe",
+            browser_download_url: "https://github.com/osglvelarde/CommonPDF/releases/download/v9.9.9/CommonPDF-Setup-9.9.9.exe",
+          },
+        ],
+      }),
+    }),
+  );
+  await openApp(page);
+  const button = page.getByTestId("update");
+  await expect(button).toHaveText("Update to 9.9.9");
+  await button.hover();
+  await page.waitForTimeout(pause);
+  await button.click();
+  await expect(page.getByTestId("app-error")).toContainText("can't install updates");
+});
+
 test("tagged PDF: click to select, retag, undo, document settings, save", async ({ page }) => {
   await openApp(page);
   await openFile(page, fixture("table.pdf"));

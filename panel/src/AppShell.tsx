@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import type { Engine } from "./engine";
 import { chordFromEvent } from "./keymap";
 import { baseName } from "./native";
+import { checkForUpdate, type UpdateOffer } from "./update";
 import { Panel } from "./Panel";
 import { focusTree } from "./Properties";
 import { toView, type PdfHost, type ViewRect } from "./pdf/host";
@@ -37,6 +38,9 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState(0);
+  const [offer, setOffer] = useState<UpdateOffer | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [updateLabel, setUpdateLabel] = useState<string | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const doc = host.doc;
 
@@ -108,6 +112,51 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
       setPdf(null);
     };
   }, [doc?.renderBytes, toast]);
+
+  useEffect(() => {
+    let live = true;
+    void checkForUpdate(host.version, host.settings.sharedFolder, (p) => host.native.readText(p)).then((r) => {
+      if (live && r.offer) setOffer(r.offer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [host]);
+
+  const runUpdate = useCallback(async () => {
+    if (updating) return;
+    setUpdating(true);
+    try {
+      let next = offer;
+      if (!next) {
+        setUpdateLabel("Checking…");
+        const r = await checkForUpdate(host.version, host.settings.sharedFolder, (p) => host.native.readText(p));
+        if (!r.offer) {
+          toast(r.message);
+          setUpdateLabel(null);
+          return;
+        }
+        next = r.offer;
+        setOffer(next);
+      }
+      if (!(await confirmDiscard(host))) {
+        setUpdateLabel(null);
+        return;
+      }
+      const where = next.source === "shared" ? "the shared folder" : "GitHub";
+      setUpdateLabel(next.path ? "Installing…" : "Downloading…");
+      await host.native.applyUpdate(next, (got, total) => {
+        setUpdateLabel(total > 0 ? `Downloading ${Math.min(100, Math.round((got / total) * 100))}%` : "Downloading…");
+      });
+      setUpdateLabel("Installing… CommonPDF will reopen.");
+      host.native.log(`updating to ${next.version} from ${where}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+      setUpdateLabel(null);
+    } finally {
+      setUpdating(false);
+    }
+  }, [host, offer, toast, updating]);
 
   useEffect(() => {
     host.focusPageHandler = () => pageRef.current?.focus();
@@ -193,6 +242,15 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
           </>
         )}
         <span className="spacer" />
+        <button
+          className={offer ? "update" : ""}
+          data-testid="update"
+          disabled={updating}
+          title={offer ? `Install CommonPDF ${offer.version} and restart` : "Check for a new version"}
+          onClick={() => void runUpdate()}
+        >
+          {updateLabel ?? (offer ? `Update to ${offer.version}` : "Updates")}
+        </button>
         {doc && (
           <span className="file" title={doc.path} data-testid="file-name">
             {doc.dirty && <span className="dirty" data-testid="dirty" aria-label="Unsaved changes">●</span>}

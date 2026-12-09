@@ -272,6 +272,8 @@ progress { width: 100%; }
 .app-bar button:hover:not(:disabled) { background: var(--bg-2); }
 .app-bar button:disabled { color: var(--text-3); cursor: default; }
 .app-bar button.on { background: var(--accent-bg); border-color: var(--accent); }
+.app-bar button.update { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.app-bar button.update:hover:not(:disabled) { background: #1a5fd0; }
 .app-bar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
 .app-bar .zoom { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .app-bar .pageno { margin-left: 8px; color: var(--text-2); font-variant-numeric: tabular-nums; }
