@@ -829,7 +829,7 @@ export class Engine {
     const t0 = performance.now();
     const reply = await this.request({ cmd: "initTags" });
     if (!this.report(this.snapLabel("Tag tree created", reply), reply, t0)) return;
-    this.set({ doc: { ...this.state.doc, tagged: true } });
+    this.set({ doc: { ...this.state.doc, tagged: true }, expanded: new Set([...this.state.expanded, ...this.state.tree.map((n) => n.id)]) });
     await this.loadMeta();
     this.setView("content");
   }
@@ -1234,8 +1234,8 @@ export class Engine {
         const t0 = performance.now();
         const reply = await this.request({ cmd: "restore", snap: reverse ? e.before : e.after });
         if (this.report(reverse ? `Undone: ${e.label}` : `Redone: ${e.label}`, reply, t0)) {
-          this.set({ untagged: new Map() });
-          await this.loadMeta();
+          const pages = [...this.state.untagged.keys()];
+          await Promise.all([this.loadMeta(), ...pages.map((p) => this.scanUntagged(p))]);
         }
         return;
       }

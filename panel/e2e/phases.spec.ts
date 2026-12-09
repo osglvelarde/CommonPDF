@@ -127,7 +127,7 @@ test("phases 1-6: artifacts, structure, content, document, tables, checker, bulk
   await key(page, "f");
   await expect(reportList.locator(".status-pill.pass")).toHaveCount(2);
   await expect(reportList.locator(".status-pill.fail")).toHaveCount(1);
-  await key(page, "Control+s");
+  await key(page, "Control+Shift+e");
   await expect(page.getByTestId("opened-file")).toContainText("wcag21");
 
   // Phase 5 — bulk retag by font size, then batch-check a folder.
