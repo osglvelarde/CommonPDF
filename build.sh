@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-builds the Acrobat plug-in (.api), the panel UI and the Windows installer
+# Cross-builds the CommonPDF app, the legacy Acrobat plug-in (.api), the UI and the Windows installers
 # on Linux with MinGW-w64 and NSIS. Output goes to dist/.
 set -euo pipefail
 
@@ -57,6 +57,36 @@ build_plugin() {
     build_plugin_arch x86
 }
 
+# Standalone app: CommonPDF.exe (WebView2 host) plus ui\index.html.
+build_app() {
+    need x86_64-w64-mingw32-g++-posix
+    local out="$BUILD/app"
+    mkdir -p "$out/ui"
+    IFS=. read -r vmaj vmin vpat <<< "$VERSION"
+    printf '#define VER_MAJOR %s\n#define VER_MINOR %s\n#define VER_PATCH %s\n#define VER_STRING "%s"\n' "$vmaj" "$vmin" "$vpat" "$VERSION" > "$out/version.h"
+    x86_64-w64-mingw32-windres -I "$out" -I app/native app/native/app.rc -O coff -o "$out/app.res"
+    x86_64-w64-mingw32-g++-posix -std=c++20 -O2 -g0 -municode -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
+        -DCOMMONPDF_VERSION="\"$VERSION\"" -isystem third_party/case-shim/x64 -isystem "$WV2/include" -Icore/include -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
+        app/native/main.cpp core/src/json.cpp core/src/utf.cpp "$out/app.res" -o "$out/CommonPDF.exe" \
+        -static -static-libgcc -static-libstdc++ -mwindows \
+        -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -luser32 -lgdi32 -ladvapi32 -lcomdlg32
+    x86_64-w64-mingw32-strip "$out/CommonPDF.exe"
+    cp "$WV2/x64/WebView2Loader.dll" "$out/"
+    cp panel/dist/index.html "$out/ui/index.html"
+    echo "app: $out/CommonPDF.exe"
+}
+
+build_app_installer() {
+    need makensis
+    mkdir -p "$DIST"
+    sign_file "$BUILD/app/CommonPDF.exe"
+    makensis -V2 -DVERSION="$VERSION" -DROOT="$ROOT" -DOUTFILE="$DIST/CommonPDF-Setup-$VERSION.exe" installer/commonpdf.nsi
+    sign_file "$DIST/CommonPDF-Setup-$VERSION.exe"
+    (cd "$BUILD/app" && rm -f "$DIST/CommonPDF-$VERSION-portable.zip" && zip -qr "$DIST/CommonPDF-$VERSION-portable.zip" CommonPDF.exe WebView2Loader.dll ui)
+    echo "installer: $DIST/CommonPDF-Setup-$VERSION.exe"
+    echo "portable: $DIST/CommonPDF-$VERSION-portable.zip"
+}
+
 build_panel() {
     need npm
     (cd panel && { [ -d node_modules ] || npm ci; } && npm run build)
@@ -88,9 +118,10 @@ build_installer() {
 
 case "$STEP" in
     tests) build_core_tests ;;
+    app) build_panel; build_app; build_app_installer ;;
     plugin) build_plugin ;;
     panel) build_panel ;;
     installer) build_installer ;;
-    all) build_core_tests; build_panel; build_plugin; build_installer ;;
-    *) echo "usage: $0 [all|tests|plugin|panel|installer]" >&2; exit 2 ;;
+    all) build_core_tests; build_panel; build_app; build_app_installer; build_plugin; build_installer ;;
+    *) echo "usage: $0 [all|app|tests|plugin|panel|installer]" >&2; exit 2 ;;
 esac

@@ -1,0 +1,37 @@
+CommonPDF - keyboard-first PDF accessibility remediation
+=========================================================
+
+Start CommonPDF from the Start menu, or right-click a PDF and choose
+"Remediate with CommonPDF".
+
+Files
+  Ctrl+O          open a PDF
+  Ctrl+S          save (the first save keeps a backup of the original)
+  Ctrl+Shift+S    save as
+  Ctrl+W          close
+  Ctrl+= / Ctrl+- zoom, Ctrl+0 fit width
+
+Working
+  F6              switch between the page and the tag panel
+  J / K           next / previous tag (on the page and in the panel)
+  Click the page  select the tag that owns that content
+  ?               every shortcut (also in "Keyboard cheat sheet.html")
+  Ctrl+Z / Ctrl+Y undo / redo
+
+Where your data lives
+  %LOCALAPPDATA%\CommonPDF\settings.json   shared folder, recent files
+  %LOCALAPPDATA%\CommonPDF\templates       fix templates
+  %LOCALAPPDATA%\CommonPDF\profiles        checker profiles
+  %LOCALAPPDATA%\CommonPDF\reports         HTML reports
+  %LOCALAPPDATA%\CommonPDF\backups         copy of each file before its first save
+  %LOCALAPPDATA%\CommonPDF\commonpdf.log   log for support
+
+Limits of this version
+  - Password-protected or encrypted PDFs must be unlocked first.
+  - CommonPDF does not auto-tag. Untagged files get an empty tag tree that you
+    fill from the Content view (Alt+2).
+  - Page appearance is never changed: CommonPDF edits tags, artifacts,
+    metadata, bookmarks and form tooltips only.
+
+Requires the Microsoft Edge WebView2 Runtime (included with Windows 11 and
+current Windows 10).
