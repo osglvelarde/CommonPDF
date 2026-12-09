@@ -136,7 +136,16 @@ export function Help({ engine, state }: { engine: Engine; state: EngineState }) 
         <header>
           <h2>Keyboard shortcuts</h2>
           <span>
-            In Acrobat these work on the page while <b>Tag Mode</b> is on (<kbd>Ctrl+Alt+T</kbd>), and always inside this panel. <kbd>Esc</kbd> closes.
+            {state.hostKind === "app" ? (
+              <>
+                These work on the page and in the panel. File: <kbd>Ctrl+O</kbd> open, <kbd>Ctrl+S</kbd> save, <kbd>Ctrl+Shift+S</kbd> save as,{" "}
+                <kbd>Ctrl+=</kbd>/<kbd>Ctrl+-</kbd> zoom. <kbd>Esc</kbd> closes.
+              </>
+            ) : (
+              <>
+                In Acrobat these work on the page while <b>Tag Mode</b> is on (<kbd>Ctrl+Alt+T</kbd>), and always inside this panel. <kbd>Esc</kbd> closes.
+              </>
+            )}
           </span>
         </header>
         <div className="help-grid">

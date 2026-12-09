@@ -86,7 +86,8 @@ export function refKey(r: PDFRef): string {
 }
 
 /** Deletes indirect objects that can no longer be reached from the trailer. */
-export function collectGarbage(ctx: PDFContext): number {
+/** Deletes objects unreachable from the trailer and returns them, so they can be put back if an undo needs them. */
+export function collectGarbage(ctx: PDFContext): Array<[PDFRef, PDFObject]> {
   const seen = new Set<string>();
   const stack: PDFObject[] = [];
   const t = ctx.trailerInfo;
@@ -108,11 +109,11 @@ export function collectGarbage(ctx: PDFContext): number {
       if (dict instanceof PDFDict) stack.push(dict);
     }
   }
-  let removed = 0;
-  for (const [ref] of ctx.enumerateIndirectObjects()) {
+  const removed: Array<[PDFRef, PDFObject]> = [];
+  for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
     if (!seen.has(refKey(ref))) {
       ctx.delete(ref);
-      removed++;
+      removed.push([ref, obj]);
     }
   }
   return removed;

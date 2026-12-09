@@ -47,7 +47,8 @@ type UndoEntry =
   | { kind: "attr"; id: number; key: string; before: string; after: string }
   | { kind: "meta"; before: MetaPatch; after: MetaPatch }
   | { kind: "tooltip"; name: string; before: string; after: string }
-  | { kind: "role"; from: string; before: string; after: string };
+  | { kind: "role"; from: string; before: string; after: string }
+  | { kind: "snap"; label: string; before: number; after: number };
 
 export interface Status {
   text: string;
@@ -506,7 +507,7 @@ export class Engine {
     }
   }
 
-  private info(text: string) {
+  info(text: string) {
     this.set({ status: { text, kind: "info" } });
   }
 
@@ -601,6 +602,19 @@ export class Engine {
     this.set({ canUndo: true, canRedo: false });
   }
 
+  /** Hosts that keep document snapshots return `data.snap`; such edits become undoable. */
+  private snapOf(reply: HostMessage): { before: number; after: number } | null {
+    const snap = (reply.data as { snap?: { before: number; after: number } } | undefined)?.snap;
+    return reply.ok && snap ? snap : null;
+  }
+
+  private snapLabel(label: string, reply: HostMessage): string {
+    const snap = this.snapOf(reply);
+    if (!snap) return `${label} · ${NOT_UNDOABLE}`;
+    this.pushUndo({ kind: "snap", label, ...snap });
+    return label;
+  }
+
   private timing(label: string, ms: number) {
     this.timings.push({ label, ms, at: Date.now() });
     if (this.timings.length > 300) this.timings.shift();
@@ -616,7 +630,7 @@ export class Engine {
       return false;
     }
     const doc = reply.doc as DocInfo | undefined;
-    if (doc?.tree) this.setTree(doc.tree);
+    if (doc?.tree) this.setTree(doc.tree, doc.tagged !== undefined && doc.tagged !== this.state.doc.tagged ? { doc: { ...this.state.doc, tagged: doc.tagged } } : {});
     else if (Array.isArray(reply.nodes) && reply.nodes.length) this.setTree(patchNodes(this.state.tree, reply.nodes as TagNode[]));
     this.set({ status: { text: label, kind: "info", ms: Math.round(total * 10) / 10 } });
     return true;
@@ -744,7 +758,7 @@ export class Engine {
     const firstKid = node?.k?.[0]?.id ?? this.state.idx.parent.get(id) ?? null;
     const t0 = performance.now();
     const reply = await this.request({ cmd: "unwrap", id });
-    if (!this.report(`Unwrapped ${node?.t ?? "tag"} · ${NOT_UNDOABLE}`, reply, t0)) return;
+    if (!this.report(this.snapLabel(`Unwrapped ${node?.t ?? "tag"}`, reply), reply, t0)) return;
     if (firstKid && this.state.idx.byId.has(firstKid)) this.selectOnly(firstKid);
   }
 
@@ -765,7 +779,7 @@ export class Engine {
     const ordered = [...ids].sort((a, b) => (this.state.idx.position.get(a) ?? 0) - (this.state.idx.position.get(b) ?? 0));
     const t0 = performance.now();
     const reply = await this.request({ cmd: "merge", ids: ordered });
-    if (!this.report(`Merged ${ordered.length} tags · ${NOT_UNDOABLE}`, reply, t0)) return;
+    if (!this.report(this.snapLabel(`Merged ${ordered.length} tags`, reply), reply, t0)) return;
     this.selectOnly(ordered[0]);
   }
 
@@ -810,6 +824,16 @@ export class Engine {
 
   // ---------- document ----------
 
+  /** Adds an empty Document tag to an untagged file (standalone app). */
+  async initTags() {
+    const t0 = performance.now();
+    const reply = await this.request({ cmd: "initTags" });
+    if (!this.report(this.snapLabel("Tag tree created", reply), reply, t0)) return;
+    this.set({ doc: { ...this.state.doc, tagged: true } });
+    await this.loadMeta();
+    this.setView("content");
+  }
+
   async loadMeta() {
     const reply = await this.request({ cmd: "getMeta" });
     if (reply.ok && reply.data) this.recheck({ meta: reply.data as DocMeta });
@@ -825,7 +849,7 @@ export class Engine {
     this.recheck({ meta: { ...meta, ...undoable, ...(pdfua ? { pdfua } : {}), ...(fixTabs ? { tabsMissing: [] } : {}) } });
     const t0 = performance.now();
     const reply = await this.request({ cmd: "setMeta", ...patch });
-    const label = fixTabs ? `Tab order set to structure · ${NOT_UNDOABLE}` : pdfua ? `PDF/UA-${pdfua} identifier added · ${NOT_UNDOABLE}` : "Document settings saved";
+    const label = fixTabs ? this.snapLabel("Tab order set to structure", reply) : pdfua ? this.snapLabel(`PDF/UA-${pdfua} identifier added`, reply) : "Document settings saved";
     if (this.report(label, reply, t0) && reply.data) this.recheck({ meta: reply.data as DocMeta });
   }
 
@@ -875,7 +899,7 @@ export class Engine {
     const items = outline.map((o) => ({ ...o, title: o.title || text.get(o.id)?.trim() || `Heading ${o.level}` }));
     const t0 = performance.now();
     const reply = await this.request({ cmd: "bookmarks", items });
-    if (this.report(`${items.length} bookmarks built from headings · ${NOT_UNDOABLE}`, reply, t0) && this.state.meta)
+    if (this.report(this.snapLabel(`${items.length} bookmarks built from headings`, reply), reply, t0) && this.state.meta)
       this.recheck({ meta: { ...this.state.meta, bookmarks: items.length } });
   }
 
@@ -901,7 +925,7 @@ export class Engine {
     const before = this.insertBeforeFor(parent, page);
     const t0 = performance.now();
     const reply = await this.request({ cmd: "tagContent", page, paths, type, parent, before });
-    if (!this.report(`Tagged ${paths.length} item(s) as ${type} · ${NOT_UNDOABLE}`, reply, t0)) return;
+    if (!this.report(this.snapLabel(`Tagged ${paths.length} item(s) as ${type}`, reply), reply, t0)) return;
     await this.scanUntagged(page);
   }
 
@@ -909,7 +933,7 @@ export class Engine {
     if (!paths.length) return;
     const t0 = performance.now();
     const reply = await this.request({ cmd: "artifactContent", page, paths, subtype });
-    if (!this.report(`${paths.length} item(s) marked as artifact · ${NOT_UNDOABLE}`, reply, t0)) return;
+    if (!this.report(this.snapLabel(`${paths.length} item(s) marked as artifact`, reply), reply, t0)) return;
     await this.scanUntagged(page);
   }
 
@@ -1206,6 +1230,15 @@ export class Engine {
       case "role":
         await this.setRole(e.from, reverse ? e.before : e.after, false);
         return;
+      case "snap": {
+        const t0 = performance.now();
+        const reply = await this.request({ cmd: "restore", snap: reverse ? e.before : e.after });
+        if (this.report(reverse ? `Undone: ${e.label}` : `Redone: ${e.label}`, reply, t0)) {
+          this.set({ untagged: new Map() });
+          await this.loadMeta();
+        }
+        return;
+      }
     }
   }
 

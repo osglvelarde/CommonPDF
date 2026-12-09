@@ -167,6 +167,8 @@ export class PdfModel {
   private sc: ScanContext;
   private fields: FieldRec[] = [];
   private ownerCache: Map<string, number> | null = null;
+  /** Objects removed by the last save; restored before the next one in case an undo brought back something that uses them. */
+  private removed: Array<[PDFRef, PDFObject]> = [];
   /** Problems found while reading the structure tree. */
   readonly warnings: string[] = [];
 
@@ -376,8 +378,21 @@ export class PdfModel {
   }
 
   restore(snap: Snapshot) {
+    const next = this.s.nextId;
     this.s = cloneState(snap);
+    this.s.nextId = Math.max(next, snap.nextId);
     this.ownerCache = null;
+  }
+
+  /** Pre-order position of every element. */
+  order(): Map<number, number> {
+    const pos = new Map<number, number>();
+    const walk = (id: number) => {
+      pos.set(id, pos.size);
+      for (const k of this.need(id).kids) if (k.k === "e") walk(k.id);
+    };
+    for (const id of this.s.roots) walk(id);
+    return pos;
   }
 
   get tagged(): boolean {
@@ -1022,6 +1037,7 @@ export class PdfModel {
 
   async save(): Promise<Uint8Array> {
     const ctx = this.ctx;
+    for (const [ref, obj] of this.removed) if (!ctx.lookup(ref)) ctx.assign(ref, obj);
     for (const [pg, c] of this.s.content) {
       if (!c.dirty) continue;
       const bytes = serializeContent(c.ops, c.source);
@@ -1030,7 +1046,7 @@ export class PdfModel {
     }
     if (this.s.hasTree) this.writeTree();
     this.writeMeta();
-    collectGarbage(ctx);
+    this.removed = collectGarbage(ctx);
     return this.doc.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false, objectsPerTick: Infinity });
   }
 
@@ -1205,7 +1221,8 @@ export class PdfModel {
     if (this.s.hasTree || m.marked) {
       const mi = getDict(ctx, cat, "MarkInfo") ?? (ctx.obj({}) as PDFDict);
       mi.set(N("Marked"), m.marked || this.s.hasTree ? PDFBool.True : PDFBool.False);
-      if (m.suspects === false && mi.get(N("Suspects")) !== undefined) mi.set(N("Suspects"), PDFBool.False);
+      if (mi.get(N("Suspects")) !== undefined) mi.set(N("Suspects"), PDFBool.False);
+      m.suspects = false;
       cat.set(N("MarkInfo"), mi);
     }
     if (m.tabsFixed)

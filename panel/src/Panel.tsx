@@ -72,6 +72,7 @@ export function Panel({ engine }: { engine: Engine }) {
             </span>
           )}
         </div>
+        {state.hostKind !== "app" && (
         <button
           className={`mode${state.tagMode ? " on" : ""}`}
           data-testid="tagmode"
@@ -81,6 +82,7 @@ export function Panel({ engine }: { engine: Engine }) {
         >
           Tag Mode {state.tagMode ? "ON" : "OFF"}
         </button>
+        )}
         <button
           className={`icon${state.orderOverlay ? " on" : ""}`}
           onClick={() => engine.run("readingOrder")}
@@ -119,9 +121,9 @@ export function Panel({ engine }: { engine: Engine }) {
       )}
 
       {!state.connected ? (
-        <div className="empty-state">Connecting to Acrobat…</div>
+        <div className="empty-state">{state.hostKind === "app" ? "Starting…" : "Connecting to Acrobat…"}</div>
       ) : !state.doc.open ? (
-        <div className="empty-state">Open a PDF in Acrobat to start remediating.</div>
+        <div className="empty-state">{state.hostKind === "app" ? "Open a PDF (Ctrl+O) to start remediating." : "Open a PDF in Acrobat to start remediating."}</div>
       ) : state.view === "content" ? (
         <ContentView engine={engine} state={state} />
       ) : state.view === "document" ? (
@@ -133,10 +135,22 @@ export function Panel({ engine }: { engine: Engine }) {
       ) : state.view === "bulk" ? (
         <BulkView engine={engine} state={state} />
       ) : !state.doc.tagged ? (
-        <div className="empty-state">
-          This document has no tags yet. Run Acrobat's Autotag (or add a Document tag), then fix the tags here; untagged content is listed
-          in the Content view (Alt+2).
-        </div>
+        state.hostKind === "app" ? (
+          <div className="empty-state" data-testid="untagged-doc">
+            <p>This document has no tags yet.</p>
+            <p>
+              <button className="primary" data-testid="init-tags" onClick={() => void engine.initTags()}>
+                Create tag tree
+              </button>
+            </p>
+            <p>Then tag the page content from the Content view (Alt+2): select items and press a tag key, or mark them as artifacts.</p>
+          </div>
+        ) : (
+          <div className="empty-state">
+            This document has no tags yet. Run Acrobat's Autotag (or add a Document tag), then fix the tags here; untagged content is listed
+            in the Content view (Alt+2).
+          </div>
+        )
       ) : (
         <TagsView engine={engine} state={state} />
       )}

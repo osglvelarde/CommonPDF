@@ -4,7 +4,7 @@ export interface HostMessage {
 }
 
 export interface Host {
-  kind: "acrobat" | "demo";
+  kind: "acrobat" | "demo" | "app";
   send(msg: Record<string, unknown>): void;
   onMessage(cb: (msg: HostMessage) => void): void;
 }

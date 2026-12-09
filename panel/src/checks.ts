@@ -33,9 +33,9 @@ export interface RuleInfo {
 }
 
 export const RULES: Record<string, RuleInfo> = {
-  "doc-untagged": { id: "doc-untagged", title: "Document is not tagged", ua: "01", wcag: ["1.3.1"], hhs: true, fix: "Tag the document (Acrobat Autotag, then fix here) or build tags from the Content view." },
+  "doc-untagged": { id: "doc-untagged", title: "Document is not tagged", ua: "01", wcag: ["1.3.1"], hhs: true, fix: "Create a tag tree, then tag the content from the Content view (Alt+2)." },
   "doc-marked": { id: "doc-marked", title: "MarkInfo /Marked is not true", ua: "06", wcag: ["1.3.1"], fix: "Document view › Marked as tagged." },
-  "doc-suspects": { id: "doc-suspects", title: "MarkInfo /Suspects is true", ua: "01", fix: "Review the tags, then save; Acrobat clears the flag when tags are fixed." },
+  "doc-suspects": { id: "doc-suspects", title: "MarkInfo /Suspects is true", ua: "01", fix: "Review the tags, then save; saving clears the flag." },
   "doc-title": { id: "doc-title", title: "Document has no title", ua: "06-003", wcag: ["2.4.2"], hhs: true, fix: "Document view › Title." },
   "doc-display-title": { id: "doc-display-title", title: "Title bar shows the file name, not the title", ua: "07-001", wcag: ["2.4.2"], hhs: true, fix: "Document view › Show title in the window bar." },
   "doc-lang": { id: "doc-lang", title: "Document language is not set", ua: "11-006", wcag: ["3.1.1"], hhs: true, fix: "Document view › Language." },
@@ -44,7 +44,7 @@ export const RULES: Record<string, RuleInfo> = {
   "doc-tabs": { id: "doc-tabs", title: "Pages with annotations do not use structure tab order", ua: "28", wcag: ["2.4.3"], hhs: true, fix: "Document view › Set tab order to structure on all pages." },
   "doc-bookmarks": { id: "doc-bookmarks", title: "Long document has no bookmarks", wcag: ["2.4.5"], hhs: true, fix: "Document view › Build bookmarks from headings." },
   "doc-filename": { id: "doc-filename", title: "File name has spaces or special characters", only: ["hhs"], hhs: true, fix: "Rename the file using letters, numbers, - and _ only." },
-  "font-embed": { id: "font-embed", title: "Font is not embedded", ua: "31", fix: "Embed the font (Acrobat Preflight › Embed missing fonts)." },
+  "font-embed": { id: "font-embed", title: "Font is not embedded", ua: "31", fix: "Embed the font in the source file and export again (or use a preflight tool)." },
   "annot-untagged": { id: "annot-untagged", title: "Annotation is not in the tag tree", ua: "28", wcag: ["1.3.1", "4.1.2"], hhs: true, fix: "Tag the annotation (Link or Annot tag) or delete it." },
   "field-tooltip": { id: "field-tooltip", title: "Form field has no tooltip (accessible name)", ua: "28", wcag: ["1.3.1", "3.3.2", "4.1.2"], hhs: true, fix: "Document view › Form fields › Tooltip." },
   "untagged-content": { id: "untagged-content", title: "Content is neither tagged nor an artifact", ua: "01", wcag: ["1.3.1"], hhs: true, fix: "Content view: tag it (T) or mark it as an artifact (A)." },
@@ -315,7 +315,7 @@ export const MANUAL_ITEMS: ManualItem[] = [
   { id: "m-images-text", title: "No images of text (except logos)", how: "Scanned text and text in pictures must be real text or have full alt.", wcag: "1.4.5", hhs: true },
   { id: "m-lang-parts", title: "Passages in other languages have their own language", how: "Set Language (G) on tags in another language.", wcag: "3.1.2", ua: "11", hhs: true },
   { id: "m-forms-labels", title: "Form fields have labels and instructions", how: "Tooltips match the visible labels; required fields are identified.", wcag: "3.3.2", ua: "28", hhs: true },
-  { id: "m-forms-order", title: "Form fields follow a logical tab order", how: "Tab through the fields in Acrobat.", wcag: "2.4.3", hhs: true },
+  { id: "m-forms-order", title: "Form fields follow a logical tab order", how: "Tab through the fields in a PDF reader.", wcag: "2.4.3", hhs: true },
   { id: "m-forms-errors", title: "Form errors are identified in text", how: "Check validation scripts and messages.", wcag: "3.3.1" },
   { id: "m-nontext-contrast", title: "Charts and form borders have 3:1 contrast", how: "Measure graphic objects needed to understand content.", wcag: "1.4.11", minWcag: "2.1" },
   { id: "m-orientation", title: "Content is not locked to one orientation", how: "Pages are readable in portrait and landscape.", wcag: "1.3.4", minWcag: "2.1" },

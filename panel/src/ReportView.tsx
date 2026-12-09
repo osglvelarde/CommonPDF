@@ -47,7 +47,7 @@ export function ReportView({ engine, state }: { engine: Engine; state: EngineSta
     };
     if (chord === "j" || chord === "down") return act(() => setCursor((c) => Math.min(rows.length - 1, c + 1)));
     if (chord === "k" || chord === "up") return act(() => setCursor((c) => Math.max(0, c - 1)));
-    if (chord === "ctrl+s") return act(() => void engine.saveReport(reviewer));
+    if (chord === "ctrl+shift+e") return act(() => void engine.saveReport(reviewer));
     if (chord === "r") return act(() => void engine.fullCheck());
     if (!current) return;
     if (current.kind === "issue" && chord === "enter") return act(() => openIssue(current.rule));
@@ -75,7 +75,7 @@ export function ReportView({ engine, state }: { engine: Engine; state: EngineSta
         <button onClick={() => void engine.fullCheck()} title="Run the full check again (R)">
           Re-check
         </button>
-        <button className="primary" data-testid="save-report" onClick={() => void engine.saveReport(reviewer)} title="Save the HTML report (Ctrl+S)">
+        <button className="primary" data-testid="save-report" onClick={() => void engine.saveReport(reviewer)} title="Save the HTML report (Ctrl+Shift+E)">
           Save report
         </button>
       </div>
@@ -151,7 +151,7 @@ export function ReportView({ engine, state }: { engine: Engine; state: EngineSta
       </label>
       <div className="keys-hint">
         <kbd>J</kbd>/<kbd>K</kbd> move <kbd>Enter</kbd> go to issue <kbd>P</kbd> pass <kbd>F</kbd> fail <kbd>N</kbd> n/a <kbd>E</kbd> note <kbd>R</kbd> re-check
-        <kbd>Ctrl+S</kbd> save report
+        <kbd>Ctrl+Shift+E</kbd> save report
       </div>
     </div>
   );

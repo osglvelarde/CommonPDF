@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
-export const panelHtml = pathToFileURL(path.join(here, "..", "dist", "index.html")).href;
+export const panelHtml = pathToFileURL(path.join(here, "..", "dist", "index.html")).href + "?demo";
 export const videoDir = process.env.VIDEO_DIR ?? path.join(here, "..", "test-results", "video");
 export const size = { width: 1400, height: 860 };
 export const pause = Number(process.env.STEP_PAUSE ?? 450);
