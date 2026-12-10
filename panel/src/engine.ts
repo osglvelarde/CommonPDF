@@ -482,8 +482,10 @@ export class Engine {
       case "merge": void this.merge(); return;
       case "readingOrder": return this.toggleOrderOverlay();
       case "search":
-        this.setView("tags");
-        return this.set({ searchOpen: true, searchTick: this.state.searchTick + 1, toolSection: "search" });
+        this.setView("tags", false);
+        this.set({ searchOpen: true, searchTick: this.state.searchTick + 1, toolSection: "search" });
+        this.onArrange?.("tags", "search");
+        return;
       case "fullCheck": void this.fullCheck(); return;
       case "saveReport": void this.saveReport(); return;
       case "cheatSheet": void this.cheatSheet(); return;
@@ -524,7 +526,10 @@ export class Engine {
     this.set({ status: { text, kind: "error" } });
   }
 
-  setView(view: ViewId) {
+  /** The standalone workspace listens so a view command opens that dockable tool. */
+  onArrange: ((view: ViewId, section: string | null) => void) | null = null;
+
+  setView(view: ViewId, notify = true) {
     const patch: Partial<EngineState> = { view, overlay: null, editing: null, toolSection: null, toolFocus: null, searchOpen: false };
     if (view === "table") {
       const t = this.tableFor(this.state.focus);
@@ -533,12 +538,20 @@ export class Engine {
     this.set(patch);
     if (view === "report" && !this.state.fullChecked) void this.fullCheck();
     if (view === "document" && !this.state.meta) void this.loadMeta();
+    if (notify) this.onArrange?.(view, null);
+  }
+
+  /** Records which tool has keyboard focus without opening, closing, or clearing search. */
+  noteFocus(view: ViewId, section: string | null) {
+    if (this.state.view === view && this.state.toolSection === section) return;
+    this.set({ view, toolSection: section });
   }
 
   /** Opens an existing view and, when asked, scrolls to one of its sections. */
   openTool(view: ViewId, section: string | null = null, focusId: string | null = null) {
-    this.setView(view);
+    this.setView(view, false);
     if (section || focusId) this.set({ toolSection: section, toolFocus: focusId });
+    this.onArrange?.(view, section);
   }
 
   /** Remembers the untagged items the Content view is targeting. An empty list clears it. */

@@ -34,7 +34,7 @@ export function matchTags(state: EngineState, query: string): number[] {
   });
 }
 
-function SearchBar({ engine, state }: { engine: Engine; state: EngineState }) {
+export function SearchBar({ engine, state }: { engine: Engine; state: EngineState }) {
   const [q, setQ] = useState("");
   const [cursor, setCursor] = useState(0);
   const ref = useRef<HTMLInputElement>(null);
@@ -92,7 +92,17 @@ function SearchBar({ engine, state }: { engine: Engine; state: EngineState }) {
   );
 }
 
-export function TagsView({ engine, state }: { engine: Engine; state: EngineState }) {
+export function TagsView({
+  engine,
+  state,
+  embedSearch = true,
+  showProperties = true,
+}: {
+  engine: Engine;
+  state: EngineState;
+  embedSearch?: boolean;
+  showProperties?: boolean;
+}) {
   const tagIssues = state.issues.filter((i) => i.id !== 0);
   const docIssues = state.issues.length - tagIssues.length;
   const errors = tagIssues.filter((i) => i.severity === "error").length;
@@ -100,7 +110,7 @@ export function TagsView({ engine, state }: { engine: Engine; state: EngineState
   const nextIssueKey = engine.shortcutFor("nextIssue");
   return (
     <>
-      {state.searchOpen && <SearchBar engine={engine} state={state} />}
+      {embedSearch && state.searchOpen && <SearchBar engine={engine} state={state} />}
       <TreeView engine={engine} state={state} />
       <div className="issues-bar" data-testid="issues-bar">
         {tagIssues.length ? (
@@ -124,7 +134,7 @@ export function TagsView({ engine, state }: { engine: Engine; state: EngineState
           {nextIssueKey && <kbd>{describeChord(nextIssueKey)}</kbd>} next issue
         </span>
       </div>
-      <Properties engine={engine} state={state} />
+      {showProperties && <Properties engine={engine} state={state} />}
     </>
   );
 }

@@ -5,9 +5,9 @@ import type { Engine } from "./engine";
 import { chordFromEvent } from "./keymap";
 import { baseName } from "./native";
 import { checkForUpdate, type UpdateOffer } from "./update";
-import { Panel } from "./Panel";
 import { Ribbon } from "./Ribbon";
 import { focusTree } from "./Properties";
+import { Workspace } from "./Workspace";
 import { toView, type PdfHost, type ViewRect } from "./pdf/host";
 import { useEngine } from "./useEngine";
 
@@ -161,7 +161,6 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
 
   useEffect(() => {
     host.focusPageHandler = () => pageRef.current?.focus();
-    host.focusPanelHandler = () => focusTree();
     host.native.onCloseRequest(async () => confirmDiscard(host));
   }, [host]);
 
@@ -206,7 +205,8 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
     if (native.addFile) await openPath(native.addFile(f.name, new Uint8Array(await f.arrayBuffer())));
   };
 
-  const showUntagged = state.view === "content";
+  const [contentOpen, setContentOpen] = useState(false);
+  const showUntagged = contentOpen || state.view === "content";
   const zoomOut = () => {
     setFitWidth(false);
     setZoom((z) => ZOOMS[Math.max(0, ZOOMS.findIndex((x) => x >= z - 0.001) - 1)] ?? z);
@@ -241,6 +241,7 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
           onZoomOut: zoomOut,
           onFit: () => setFitWidth(true),
           onUpdate: () => void runUpdate(),
+          onResetLayout: () => host.arrangeReset?.(),
         }}
       />
       {error && (
@@ -249,23 +250,27 @@ export function AppShell({ engine, host }: { engine: Engine; host: PdfHost }) {
         </div>
       )}
       <div className="app-main">
-        {doc ? (
-          <PageView
-            host={host}
-            pdf={pdf}
-            zoom={zoom}
-            fitWidth={fitWidth}
-            view={view}
-            pageRef={pageRef}
-            showUntagged={showUntagged}
-            onCurrent={setCurrent}
-          />
-        ) : (
-          <StartScreen host={host} onOpen={() => void openDialog()} onRecent={(p) => void openPath(p)} />
-        )}
-        <aside className="panel-frame" aria-label="Remediation panel">
-          <Panel engine={engine} />
-        </aside>
+        <Workspace
+          engine={engine}
+          host={host}
+          showUntagged={setContentOpen}
+          center={
+            doc ? (
+              <PageView
+                host={host}
+                pdf={pdf}
+                zoom={zoom}
+                fitWidth={fitWidth}
+                view={view}
+                pageRef={pageRef}
+                showUntagged={showUntagged}
+                onCurrent={setCurrent}
+              />
+            ) : (
+              <StartScreen host={host} onOpen={() => void openDialog()} onRecent={(p) => void openPath(p)} />
+            )
+          }
+        />
       </div>
     </div>
   );
@@ -408,7 +413,8 @@ function PageView({ host, pdf, zoom, fitWidth, view, pageRef, showUntagged, onCu
         if (!chord) return;
         if (chord === "f6") {
           e.preventDefault();
-          focusTree(true);
+          if (host.focusPanelHandler) host.focusPanelHandler();
+          else focusTree(true);
           return;
         }
         if (host.pageKey(chord)) e.preventDefault();

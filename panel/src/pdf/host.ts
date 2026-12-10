@@ -71,6 +71,8 @@ export interface OpenDoc {
 interface Settings {
   sharedFolder: string;
   recent: string[];
+  /** Docking arrangement only. Not document content. */
+  workspace?: unknown;
 }
 
 type Listener = () => void;
@@ -88,6 +90,8 @@ export class PdfHost implements Host {
   version = APP_VERSION;
   focusPageHandler: (() => void) | null = null;
   focusPanelHandler: (() => void) | null = null;
+  /** Replaces the docking arrangement with the default. Set by the workspace. */
+  arrangeReset: (() => void) | null = null;
   private cb: ((m: HostMessage) => void) | null = null;
   private listeners = new Set<Listener>();
   private snaps = new Map<number, Snapshot>();
@@ -127,11 +131,21 @@ export class PdfHost implements Host {
     if (text)
       try {
         const v = JSON.parse(text) as Partial<Settings>;
-        this.settings = { sharedFolder: v.sharedFolder ?? "", recent: Array.isArray(v.recent) ? v.recent.slice(0, 12) : [] };
+        this.settings = {
+          sharedFolder: v.sharedFolder ?? "",
+          recent: Array.isArray(v.recent) ? v.recent.slice(0, 12) : [],
+          workspace: v.workspace,
+        };
       } catch {
         /* defaults */
       }
     return s;
+  }
+
+  /** Persists the docking arrangement in the local settings file. */
+  async saveWorkspace(layout: unknown) {
+    this.settings.workspace = layout;
+    await this.saveSettings();
   }
 
   private async saveSettings() {

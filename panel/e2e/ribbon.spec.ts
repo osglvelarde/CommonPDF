@@ -124,7 +124,7 @@ test("untagged PDF: Create Tag Tree, insert Paragraph, save and reopen", async (
   expect(["Quarterly report", "Sales grew in every region this quarter."]).toContain(ownedText);
   expect(saved.untagged(0).some((u) => u.text === ownedText)).toBe(false);
 
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByTestId("ribbon").getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("start")).toBeVisible();
   await openFile(page, { name: "ribbon-untagged.pdf", mimeType: "application/pdf", buffer: Buffer.from(await savedBytes(page, file)) });
   const reopened = await PdfModel.load(await savedBytes(page, await docPath(page)));
@@ -158,7 +158,7 @@ test("tagged PDF: Convert Tag H2 matches the keyboard retag, then undo and redo"
   const file = await docPath(page);
   await page.getByTestId("save").click();
   await expect(page.getByTestId("dirty")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByTestId("ribbon").getByRole("button", { name: "Close" }).click();
   await openFile(page, { name: "table.pdf", mimeType: "application/pdf", buffer: Buffer.from(await savedBytes(page, file)) });
   const saved = await PdfModel.load(await savedBytes(page, await docPath(page)));
   const types: string[] = [];
@@ -241,7 +241,6 @@ test("keyboard: ribbon tabs, a tag menu, F6, retag shortcuts, and settings typin
   await page.keyboard.type("p");
   expect(await focusedType(page)).toBe("H2");
   await page.keyboard.press("Escape");
-  await page.getByTestId("view-tags").click();
   await expect(page.getByTestId("field-type")).toHaveValue("H2");
 });
 
@@ -252,7 +251,7 @@ test("layout keeps the rightmost command reachable when the window is narrow", a
   const app = await page.locator(".app").boundingBox();
   expect(wide && app && Math.abs(wide.width - app.width)).toBeLessThan(2);
   expect(wide!.y).toBeLessThan((await page.getByTestId("pageview").boundingBox())!.y);
-  expect(wide!.y).toBeLessThan((await page.locator(".panel-frame").boundingBox())!.y);
+  expect(wide!.y).toBeLessThan((await page.getByTestId("dock-right").boundingBox())!.y);
 
   await page.setViewportSize({ width: 480, height: 720 });
   const body = page.getByTestId("ribbon-body");
@@ -262,7 +261,7 @@ test("layout keeps the rightmost command reachable when the window is narrow", a
   });
   await expect(page.getByTestId("ribbon-create-tree")).toBeInViewport();
   expect((await page.getByTestId("pageview").boundingBox())!.height).toBeGreaterThan(200);
-  expect((await page.locator(".panel-frame").boundingBox())!.height).toBeGreaterThan(200);
+  expect((await page.getByTestId("dock-right").boundingBox())!.height).toBeGreaterThan(200);
 });
 
 test("layout at higher display scaling still reaches the rightmost command", async ({ browser }) => {

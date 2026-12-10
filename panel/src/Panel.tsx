@@ -21,9 +21,7 @@ const GLOBAL_ACTIONS = new Set([
   "help", "palette", "undo", "redo", "focusPage", "refresh", "toggleTagMode", "cheatSheet", "fullCheck", "saveReport", "search", "readingOrder",
 ]);
 
-export function Panel({ engine }: { engine: Engine }) {
-  const state = useEngine(engine);
-
+export function useRemediationKeys(engine: Engine) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (engine.state.overlay || e.defaultPrevented) return;
@@ -31,8 +29,10 @@ export function Panel({ engine }: { engine: Engine }) {
       if (!chord) return;
       const action = engine.state.keymap.bindings[chord];
       const inRibbon = e.target instanceof HTMLElement && !!e.target.closest("[data-ribbon-field]");
-      if (isTextInput(e.target) || inRibbon) {
-        if (chord === "f6" || (action?.startsWith("view:") && chord.startsWith("alt+"))) {
+      const inLayout = e.target instanceof HTMLElement && !!e.target.closest("[data-dock-chrome]");
+      if (isTextInput(e.target) || inRibbon || inLayout) {
+        const layoutCommand = inLayout && (action === "undo" || action === "redo");
+        if (chord === "f6" || layoutCommand || (action?.startsWith("view:") && chord.startsWith("alt+"))) {
           e.preventDefault();
           engine.run(action ?? "focusPage");
         }
@@ -53,6 +53,11 @@ export function Panel({ engine }: { engine: Engine }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [engine]);
+}
+
+export function Panel({ engine }: { engine: Engine }) {
+  const state = useEngine(engine);
+  useRemediationKeys(engine);
 
   useEffect(() => {
     if (state.view === "tags" && !state.overlay && !state.editing && !state.searchOpen && !state.toolSection) focusTree();

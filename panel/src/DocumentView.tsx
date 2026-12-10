@@ -49,7 +49,37 @@ function CommitInput({
   );
 }
 
-export function DocumentView({ engine, state }: { engine: Engine; state: EngineState }) {
+export function BookmarksSection({ engine, state, embedded = false }: { engine: Engine; state: EngineState; embedded?: boolean }) {
+  const m = state.meta;
+  const outline = useMemo(() => engine.headingOutline(), [engine, state.idx]);
+  if (!m) return <div className="empty-state">Reading document settings…</div>;
+  return (
+    <section className={embedded ? undefined : "view bookmarks-view"} data-section="bookmarks" data-testid={embedded ? undefined : "bookmarks-view"}>
+      <h3>Bookmarks</h3>
+      <p className="sub">
+        {m.bookmarks ? `${m.bookmarks} bookmarks.` : "No bookmarks."} {outline.length} headings in the tag tree.
+      </p>
+      {outline.length > 0 && (
+        <ol className="outline">
+          {outline.slice(0, 40).map((o) => (
+            <li key={o.id} style={{ paddingLeft: (o.level - 1) * 12 }}>
+              <button className="link" onClick={() => engine.selectOnly(o.id)}>
+                H{o.level} {o.title || `(page ${o.pg + 1})`}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="buttons">
+        <button disabled={!outline.length} data-testid="build-bookmarks" onClick={() => void engine.buildBookmarks()}>
+          {m.bookmarks ? "Rebuild bookmarks from headings" : "Build bookmarks from headings"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function DocumentView({ engine, state, bookmarks = true }: { engine: Engine; state: EngineState; bookmarks?: boolean }) {
   const m = state.meta;
   const customTypes = useMemo(() => {
     const out = new Map<string, number>();
@@ -60,7 +90,6 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
     for (const k of Object.keys(m?.roleMap ?? {})) if (!out.has(k)) out.set(k, 0);
     return [...out.entries()].sort();
   }, [state.idx, m?.roleMap]);
-  const outline = useMemo(() => engine.headingOutline(), [engine, state.idx]);
   const docIssues = state.issues.filter((i) => i.id === 0);
 
   if (!m) return <div className="empty-state">Reading document settings…</div>;
@@ -111,28 +140,7 @@ export function DocumentView({ engine, state }: { engine: Engine; state: EngineS
         </div>
       </section>
 
-      <section data-section="bookmarks">
-        <h3>Bookmarks</h3>
-        <p className="sub">
-          {m.bookmarks ? `${m.bookmarks} bookmarks.` : "No bookmarks."} {outline.length} headings in the tag tree.
-        </p>
-        {outline.length > 0 && (
-          <ol className="outline">
-            {outline.slice(0, 40).map((o) => (
-              <li key={o.id} style={{ paddingLeft: (o.level - 1) * 12 }}>
-                <button className="link" onClick={() => engine.selectOnly(o.id)}>
-                  H{o.level} {o.title || `(page ${o.pg + 1})`}
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
-        <div className="buttons">
-          <button disabled={!outline.length} data-testid="build-bookmarks" onClick={() => void engine.buildBookmarks()}>
-            {m.bookmarks ? "Rebuild bookmarks from headings" : "Build bookmarks from headings"}
-          </button>
-        </div>
-      </section>
+      {bookmarks && <BookmarksSection engine={engine} state={state} embedded />}
 
       <section data-section="roles">
         <h3>Role map</h3>

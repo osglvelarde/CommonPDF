@@ -36,6 +36,7 @@ export interface RibbonFileProps {
   onZoomOut: () => void;
   onFit: () => void;
   onUpdate: () => void;
+  onResetLayout?: () => void;
 }
 
 const HEADINGS = ["H1", "H2", "H3", "H4", "H5", "H6"];
@@ -629,6 +630,12 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
           </>
         ) : tab === "windows" ? (
           <>
+            <div className="rgroup" role="group" aria-label="Layout">
+              <div className="cmds">
+                <CmdButton label="Reset Workspace Layout" reason={null} testId="workspace-reset" onClick={() => file.onResetLayout?.()} />
+              </div>
+              <div className="cap">Layout</div>
+            </div>
             {["Views", "Checking", "Tools"].map((group) => (
               <div key={group} className="rgroup" role="group" aria-label={group}>
                 <div className="cmds">
