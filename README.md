@@ -87,7 +87,7 @@ Everything per user lives in `%LOCALAPPDATA%\CommonPDF`:
 `backups` (a copy of each file before its first save) and `commonpdf.log`.
 
 - **Shared folder:** set it in **Bulk → Team settings**, or install with
-  `CommonPDF-Setup-0.3.1.exe /S /SHARED=\\server\remediation\shared`.
+  `CommonPDF-Setup-0.3.2.exe /S /SHARED=\\server\remediation\shared`.
 - `/NOASSOC` skips the "Remediate with CommonPDF" entry on PDF files.
 - **Signing:** set `REMEDIATE_SIGN_PFX` (and `REMEDIATE_SIGN_PASS`) before
   `./build.sh app` to sign the exe and installer with osslsigncode, or use
@@ -100,7 +100,7 @@ CommonPDF.exe   (app/native/main.cpp: Win32 + WebView2)
  │  window, file dialogs, file read/write (temp file + rename), folder scan,
  │  serves ui\index.html at https://app.commonpdf/
  └─ WebView2 ── postMessage ──  ui/index.html  (React + TypeScript)
-                                 ├─ AppShell.tsx   toolbar, pdf.js page view, overlays
+                                 ├─ AppShell.tsx   ribbon, pdf.js page view, overlays
                                  ├─ pdf/host.ts    PdfHost: the remediation protocol
                                  ├─ pdf/model.ts   PdfModel: tag tree, edits, save (pdf-lib)
                                  ├─ pdf/content.ts content-stream parser/writer

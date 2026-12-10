@@ -161,9 +161,9 @@ export class BrowserApi implements NativeApi {
       const bytes = new Uint8Array(await r.arrayBuffer());
       const path = `/files/${baseName(file)}`;
       this.files.set(path, bytes);
-      return { version: "0.3.1-dev", dataDir: "/data", file: path };
+      return { version: "0.3.2-dev", dataDir: "/data", file: path };
     }
-    return { version: "0.3.1-dev", dataDir: "/data" };
+    return { version: "0.3.2-dev", dataDir: "/data" };
   }
 
   /** Adds a file to the in-memory file system (tests and drag-and-drop). */
