@@ -11,10 +11,19 @@ const unesc = (s: string) =>
     .replace(/&amp;/g, "&");
 
 export function xmpTitle(xml: string): string | undefined {
-  const block = /<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/.exec(xml);
-  if (!block) return undefined;
-  const li = /<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/.exec(block[1]);
-  return unesc((li ? li[1] : block[1]).trim());
+  return blockText(xml, "dc:title");
+}
+
+export function xmpCreator(xml: string): string | undefined {
+  return xmpItems(xml, "dc:creator").join(", ") || blockText(xml, "dc:creator");
+}
+
+export function xmpDescription(xml: string): string | undefined {
+  return blockText(xml, "dc:description");
+}
+
+export function xmpKeywords(xml: string): string | undefined {
+  return blockText(xml, "pdf:Keywords") || xmpItems(xml, "dc:subject").join(", ") || undefined;
 }
 
 export function xmpPdfUa(xml: string): string {
@@ -26,38 +35,87 @@ export function xmpPdfUa(xml: string): string {
 
 const NS = {
   dc: "http://purl.org/dc/elements/1.1/",
+  pdf: "http://ns.adobe.com/pdf/1.3/",
   pdfuaid: "http://www.aiim.org/pdfua/ns/id/",
   xmp: "http://ns.adobe.com/xap/1.0/",
 };
 
-export function newXmp(title: string, pdfua: string, date: string): string {
+export interface XmpFields {
+  title: string;
+  author: string;
+  subject: string;
+  keywords: string;
+  pdfua: string;
+}
+
+function alt(name: string, value: string) {
+  return `<${name}><rdf:Alt><rdf:li xml:lang="x-default">${esc(value)}</rdf:li></rdf:Alt></${name}>`;
+}
+function seq(name: string, value: string) {
+  return `<${name}><rdf:Seq><rdf:li>${esc(value)}</rdf:li></rdf:Seq></${name}>`;
+}
+function bag(name: string, values: string[]) {
+  return `<${name}><rdf:Bag>${values.map((value) => `<rdf:li>${esc(value)}</rdf:li>`).join("")}</rdf:Bag></${name}>`;
+}
+
+export function keywordList(keywords: string): string[] {
+  return keywords.split(/[,;]/).map((part) => part.trim()).filter(Boolean);
+}
+
+function blockText(xml: string, tag: string): string | undefined {
+  const block = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(xml);
+  if (!block) return undefined;
+  const li = /<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/.exec(block[1]);
+  const text = unesc((li ? li[1] : block[1]).trim());
+  return text || undefined;
+}
+
+export function xmpItems(xml: string, tag: string): string[] {
+  const block = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(xml);
+  if (!block) return [];
+  return [...block[1].matchAll(/<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/g)].map((match) => unesc(match[1].trim())).filter(Boolean);
+}
+
+export function newXmp(fields: XmpFields, date: string): string {
+  const keywords = keywordList(fields.keywords);
+  const parts = [
+    "<dc:format>application/pdf</dc:format>",
+    alt("dc:title", fields.title),
+    fields.author ? seq("dc:creator", fields.author) : "",
+    fields.subject ? alt("dc:description", fields.subject) : "",
+    keywords.length ? bag("dc:subject", keywords) : "",
+    fields.keywords ? `<pdf:Keywords>${esc(fields.keywords)}</pdf:Keywords>` : "",
+    `<xmp:ModifyDate>${date}</xmp:ModifyDate>`,
+    `<xmp:MetadataDate>${date}</xmp:MetadataDate>`,
+    fields.pdfua ? `<pdfuaid:part>${fields.pdfua}</pdfuaid:part>` : "",
+  ].filter(Boolean);
   return `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about="" xmlns:dc="${NS.dc}" xmlns:xmp="${NS.xmp}"${pdfua ? ` xmlns:pdfuaid="${NS.pdfuaid}"` : ""}>
-   <dc:format>application/pdf</dc:format>
-   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">${esc(title)}</rdf:li></rdf:Alt></dc:title>
-   <xmp:ModifyDate>${date}</xmp:ModifyDate>
-   <xmp:MetadataDate>${date}</xmp:MetadataDate>${pdfua ? `\n   <pdfuaid:part>${pdfua}</pdfuaid:part>` : ""}
+  <rdf:Description rdf:about="" xmlns:dc="${NS.dc}" xmlns:pdf="${NS.pdf}" xmlns:xmp="${NS.xmp}"${fields.pdfua ? ` xmlns:pdfuaid="${NS.pdfuaid}"` : ""}>
+   ${parts.join("\n   ")}
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
 <?xpacket end="w"?>`;
 }
 
-/** Sets dc:title and pdfuaid:part in an existing XMP packet, keeping everything else. */
-export function updateXmp(xml: string, title: string, pdfua: string, date: string): string {
+/** Updates document metadata in an existing XMP packet, keeping everything else. */
+export function updateXmp(xml: string, fields: XmpFields, date: string): string {
   let out = xml;
-  const titleXml = `<dc:title><rdf:Alt><rdf:li xml:lang="x-default">${esc(title)}</rdf:li></rdf:Alt></dc:title>`;
-  if (/<dc:title\b[\s\S]*?<\/dc:title>/.test(out)) out = out.replace(/<dc:title\b[\s\S]*?<\/dc:title>/, titleXml);
-  else if (title) out = insertProperty(out, "dc", titleXml);
-  if (pdfua) {
-    if (/<pdfuaid:part>[\s\S]*?<\/pdfuaid:part>/.test(out)) out = out.replace(/<pdfuaid:part>[\s\S]*?<\/pdfuaid:part>/, `<pdfuaid:part>${pdfua}</pdfuaid:part>`);
-    else if (/pdfuaid:part\s*=\s*["']\d+["']/.test(out)) out = out.replace(/pdfuaid:part\s*=\s*["']\d+["']/, `pdfuaid:part="${pdfua}"`);
+  out = setElement(out, "dc", "dc:title", alt("dc:title", fields.title));
+  out = setElement(out, "dc", "dc:creator", fields.author ? seq("dc:creator", fields.author) : null);
+  out = setElement(out, "dc", "dc:description", fields.subject ? alt("dc:description", fields.subject) : null);
+  const keywords = keywordList(fields.keywords);
+  out = setElement(out, "dc", "dc:subject", keywords.length ? bag("dc:subject", keywords) : null);
+  out = setElement(out, "pdf", "pdf:Keywords", fields.keywords ? `<pdf:Keywords>${esc(fields.keywords)}</pdf:Keywords>` : null);
+  if (fields.pdfua) {
+    if (/<pdfuaid:part>[\s\S]*?<\/pdfuaid:part>/.test(out)) out = out.replace(/<pdfuaid:part>[\s\S]*?<\/pdfuaid:part>/, `<pdfuaid:part>${fields.pdfua}</pdfuaid:part>`);
+    else if (/pdfuaid:part\s*=\s*["']\d+["']/.test(out)) out = out.replace(/pdfuaid:part\s*=\s*["']\d+["']/, `pdfuaid:part="${fields.pdfua}"`);
     else
       out = out.replace(
         /<\/rdf:RDF>/,
-        `  <rdf:Description rdf:about="" xmlns:pdfuaid="${NS.pdfuaid}">\n   <pdfuaid:part>${pdfua}</pdfuaid:part>\n  </rdf:Description>\n </rdf:RDF>`,
+        `  <rdf:Description rdf:about="" xmlns:pdfuaid="${NS.pdfuaid}">\n   <pdfuaid:part>${fields.pdfua}</pdfuaid:part>\n  </rdf:Description>\n </rdf:RDF>`,
       );
   }
   for (const key of ["xmp:ModifyDate", "xmp:MetadataDate"]) {
@@ -67,6 +125,12 @@ export function updateXmp(xml: string, title: string, pdfua: string, date: strin
     if (attr.test(out)) out = out.replace(attr, `${key}="${date}"`);
   }
   return out;
+}
+
+function setElement(xml: string, prefix: string, tag: string, element: string | null): string {
+  const re = new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}>`);
+  if (element) return re.test(xml) ? xml.replace(re, element) : insertProperty(xml, prefix, element);
+  return xml.replace(re, "");
 }
 
 function insertProperty(xml: string, prefix: string, element: string): string {

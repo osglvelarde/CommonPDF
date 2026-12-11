@@ -22,6 +22,8 @@ export interface NativeApi {
   listDir(folder: string): Promise<string[]>;
   findPdfs(folder: string, recursive: boolean): Promise<string[]>;
   copyFile(from: string, to: string): Promise<void>;
+  /** Runs the bundled veraPDF executable against an app-generated temporary PDF. */
+  runVeraPdf(path: string, profiles: string[]): Promise<Record<string, string>>;
   openPath(path: string): Promise<void>;
   setTitle(title: string): void;
   log(text: string): void;
@@ -126,6 +128,7 @@ function windowsApi(): NativeApi | null {
     listDir: (folder) => call<string[]>("listDir", { folder }),
     findPdfs: (folder, recursive) => call<string[]>("findPdfs", { folder, recursive }),
     copyFile: (from, to) => call<void>("copyFile", { from, to }),
+    runVeraPdf: (path, profiles) => call<Record<string, string>>("runVeraPdf", { path, profiles }),
     openPath: (path) => call<void>("openPath", { path }),
     setTitle: (title) => void call("setTitle", { title }),
     log: (text) => void call("log", { text }),
@@ -254,6 +257,15 @@ export class BrowserApi implements NativeApi {
     if (b) this.files.set(to, b);
   }
 
+  async runVeraPdf(_path: string, profiles: string[]): Promise<Record<string, string>> {
+    const bytes = this.files.get(_path);
+    if (!bytes) throw new Error(`File not found: ${_path}`);
+    const response = await fetch("/__verapdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bytes: toBase64(bytes), profiles }) });
+    const result = (await response.json()) as { error?: string; reports?: Record<string, string> };
+    if (!response.ok || result.error) throw new Error(result.error ?? "veraPDF validation failed");
+    return result.reports ?? {};
+  }
+
   async openPath(path: string): Promise<void> {
     const text = await this.readText(path);
     if (text === null || navigator.webdriver) return;
@@ -274,7 +286,7 @@ export class BrowserApi implements NativeApi {
     if (offer.url && !navigator.webdriver) window.open(offer.url, "_blank");
     throw new Error(
       offer.path
-        ? "This browser build can't install updates. On Windows, CommonPDF downloads the installer and restarts itself."
+        ? "This browser build can't install updates. On Windows, iAccessiblePDF downloads the installer and restarts itself."
         : "This browser build can't install updates. The installer page was opened instead.",
     );
   }

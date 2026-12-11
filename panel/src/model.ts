@@ -17,6 +17,8 @@ export interface TagNode {
   rs?: number;
   cs?: number;
   sum?: string;
+  /** List attribute owner value: ListNumbering, including unknown names. */
+  ln?: string;
   /** Zero-based first page. */
   pg?: number;
   /** Number of marked-content kids. */
@@ -43,6 +45,10 @@ export interface FieldInfo {
 
 export interface DocMeta {
   title: string;
+  author: string;
+  subject: string;
+  /** Comma-separated keywords. */
+  keywords: string;
   lang: string;
   displayDocTitle: boolean;
   marked: boolean;
@@ -72,6 +78,8 @@ export interface UntaggedItem {
   w?: number;
   h?: number;
   text?: string;
+  status?: "untagged" | "artifact";
+  artifactType?: string;
 }
 
 /** Text, font size and position of a tag's own content. */

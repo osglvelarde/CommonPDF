@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { parseTemplate, type FixTemplate, type RepeatGroup, type SizeRow, type TemplateHit } from "./bulk";
 import { issuesFor } from "./checks";
 import type { Engine, EngineState } from "./engine";
+import { allActions, chordFromEvent, chordsFor, describeChord, type ActionId } from "./keymap";
+import { STANDARD_TYPES } from "./model";
 
 const SAMPLE_TEMPLATE: FixTemplate = {
   name: "Agency defaults",
@@ -331,6 +333,15 @@ function TeamSettings({ engine, state }: { engine: Engine; state: EngineState })
   const p95 = times.length ? times[Math.min(times.length - 1, Math.floor(times.length * 0.95))] : 0;
   return (
     <>
+      <h4>Appearance</h4>
+      <label className="row-field">
+        <span>Theme</span>
+        <select aria-label="Theme" value={state.settings.theme} onChange={(e) => engine.setTheme(e.target.value as "light" | "dark" | "system")}>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+          <option value="system">Use Windows setting</option>
+        </select>
+      </label>
       <p className="sub">
         A shared folder (for example on a network drive) holds team templates, profiles and a keymap.json that everyone picks up.
       </p>
@@ -374,6 +385,49 @@ function TeamSettings({ engine, state }: { engine: Engine; state: EngineState })
   );
 }
 
+function ShortcutEditor({ engine, state }: { engine: Engine; state: EngineState }) {
+  const [query, setQuery] = useState("");
+  const [recording, setRecording] = useState<ActionId | null>(null);
+  const actions = allActions(STANDARD_TYPES).filter((action) => {
+    const haystack = `${action.label} ${action.id.replace("tag:", "")} ${chordsFor(state.keymap, action.id).join(" ")}`.toLowerCase();
+    return haystack.includes(query.toLowerCase());
+  });
+  const record = (event: React.KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return setRecording(null);
+    const chord = chordFromEvent(event.nativeEvent);
+    if (!chord || ["ctrl", "shift", "alt"].includes(chord)) return;
+    const existing = state.keymap.bindings[chord];
+    if (existing && existing !== recording && !window.confirm(`${describeChord(chord)} is assigned to ${allActions(STANDARD_TYPES).find((a) => a.id === existing)?.label ?? existing}. Reassign it?`)) return;
+    const next = { ...state.settings.keymap, [chord]: recording! };
+    if (existing && existing !== recording) next[chord] = recording!;
+    engine.setKeymapOverrides(next);
+    setRecording(null);
+  };
+  return <section className="shortcut-editor" data-section="shortcuts">
+    <h3>Keyboard Shortcuts</h3>
+    <input aria-label="Search keyboard shortcuts" placeholder="Search commands, roles, or keys" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+    {recording && <div className="shortcut-recorder" role="dialog" aria-label="Record shortcut" tabIndex={0} autoFocus onKeyDown={record}>Press the shortcut you want to use. <button onClick={() => setRecording(null)}>Cancel</button></div>}
+    <div className="shortcut-list">
+      {actions.map((action) => {
+        const keys = chordsFor(state.keymap, action.id);
+        return <div className="shortcut-row" key={action.id}>
+          <span><strong>{action.label}</strong>{action.id.startsWith("tag:") && <small> PDF role {action.id.slice(4)}</small>}</span>
+          <span className="shortcut-keys">{keys.map((key) => <kbd key={key}>{describeChord(key)}</kbd>)}</span>
+          <button onClick={() => setRecording(action.id)}>Add shortcut</button>
+          <button disabled={!keys.length} onClick={() => {
+            const chord = keys[keys.length - 1];
+            const next = { ...state.settings.keymap, [chord]: null };
+            engine.setKeymapOverrides(next);
+          }}>Remove</button>
+        </div>;
+      })}
+    </div>
+    <button onClick={() => { if (window.confirm("Restore all keyboard shortcut defaults?")) engine.setKeymapOverrides({}); }}>Restore All Defaults</button>
+  </section>;
+}
+
 export function BulkView({ engine, state }: { engine: Engine; state: EngineState }) {
   return (
     <div className="view bulk-view" data-testid="bulk-view">
@@ -391,6 +445,9 @@ export function BulkView({ engine, state }: { engine: Engine; state: EngineState
       </Section>
       <Section title="Team settings, profiles and cheat sheet" testId="bulk-settings">
         <TeamSettings engine={engine} state={state} />
+      </Section>
+      <Section title="Keyboard shortcuts" testId="keyboard-shortcuts" section="shortcuts" forceOpen={state.toolSection === "shortcuts"}>
+        <ShortcutEditor engine={engine} state={state} />
       </Section>
     </div>
   );

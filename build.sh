@@ -22,12 +22,10 @@ build_core_tests() {
     "$BUILD/tests/test_core"
 }
 
-# Acrobat Pro is 64-bit on current installs, but older 32-bit installs still exist.
 build_plugin_arch() {
     local arch="$1" triple ldarch=""
     case "$arch" in
         x64) triple=x86_64-w64-mingw32 ;;
-        # PlugInMain is stdcall on x86; the .def exports it undecorated, as Acrobat expects.
         x86) triple=i686-w64-mingw32; ldarch="-Wl,--enable-stdcall-fixup" ;;
     esac
     need "$triple-g++-posix"
@@ -57,22 +55,29 @@ build_plugin() {
     build_plugin_arch x86
 }
 
-# Standalone app: CommonPDF.exe (WebView2 host) plus ui\index.html.
 build_app() {
-    need x86_64-w64-mingw32-g++-posix
+    local cxx="${MINGW_CXX:-x86_64-w64-mingw32-g++-posix}"
+    local windres="${MINGW_WINDRES:-x86_64-w64-mingw32-windres}"
+    local strip="${MINGW_STRIP:-x86_64-w64-mingw32-strip}"
+    need "$cxx"
+    need "$windres"
+    need "$strip"
     local out="$BUILD/app"
     mkdir -p "$out/ui"
     IFS=. read -r vmaj vmin vpat <<< "$VERSION"
     printf '#define VER_MAJOR %s\n#define VER_MINOR %s\n#define VER_PATCH %s\n#define VER_STRING "%s"\n' "$vmaj" "$vmin" "$vpat" "$VERSION" > "$out/version.h"
-    x86_64-w64-mingw32-windres -I "$out" -I app/native app/native/app.rc -O coff -o "$out/app.res"
-    x86_64-w64-mingw32-g++-posix -std=c++20 -O2 -g0 -municode -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
+    "$windres" -I "$out" -I app/native app/native/app.rc -O coff -o "$out/app.res"
+    "$cxx" -std=c++20 -O2 -g0 -municode -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
         -DCOMMONPDF_VERSION="\"$VERSION\"" -isystem third_party/case-shim/x64 -isystem "$WV2/include" -Icore/include -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
         app/native/main.cpp core/src/json.cpp core/src/utf.cpp "$out/app.res" -o "$out/CommonPDF.exe" \
         -static -static-libgcc -static-libstdc++ -mwindows \
         -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -luser32 -lgdi32 -ladvapi32 -lcomdlg32 -lwinhttp
-    x86_64-w64-mingw32-strip "$out/CommonPDF.exe"
+    "$strip" "$out/CommonPDF.exe"
     cp "$WV2/x64/WebView2Loader.dll" "$out/"
     cp panel/dist/index.html "$out/ui/index.html"
+    [ -f third_party/verapdf/verapdf.exe ] || { echo "missing bundled validator: third_party/verapdf/verapdf.exe" >&2; exit 1; }
+    rm -rf "$out/verapdf"
+    cp -R third_party/verapdf "$out/verapdf"
     echo "app: $out/CommonPDF.exe"
 }
 
@@ -82,7 +87,19 @@ build_app_installer() {
     sign_file "$BUILD/app/CommonPDF.exe"
     makensis -V2 -DVERSION="$VERSION" -DROOT="$ROOT" -DOUTFILE="$DIST/CommonPDF-Setup-$VERSION.exe" installer/commonpdf.nsi
     sign_file "$DIST/CommonPDF-Setup-$VERSION.exe"
-    (cd "$BUILD/app" && rm -f "$DIST/CommonPDF-$VERSION-portable.zip" && zip -qr "$DIST/CommonPDF-$VERSION-portable.zip" CommonPDF.exe WebView2Loader.dll ui)
+    local portable="$DIST/CommonPDF-$VERSION-portable.zip"
+    rm -f "$portable"
+    if command -v zip >/dev/null; then
+        (cd "$BUILD/app" && zip -qr "$portable" CommonPDF.exe WebView2Loader.dll ui verapdf)
+    elif command -v powershell.exe >/dev/null; then
+        local winout winapp
+        winout="$(wslpath -w "$portable")"
+        winapp="$(wslpath -w "$BUILD/app")"
+        powershell.exe -NoProfile -Command "Compress-Archive -Path '$winapp\\CommonPDF.exe','$winapp\\WebView2Loader.dll','$winapp\\ui','$winapp\\verapdf' -DestinationPath '$winout' -Force"
+    else
+        echo "missing tool: zip (or powershell.exe fallback)" >&2
+        exit 1
+    fi
     echo "installer: $DIST/CommonPDF-Setup-$VERSION.exe"
     echo "portable: $DIST/CommonPDF-$VERSION-portable.zip"
 }
@@ -93,8 +110,6 @@ build_panel() {
     echo "panel: panel/dist/index.html"
 }
 
-# Optional Authenticode signing on Linux: set REMEDIATE_SIGN_PFX (and REMEDIATE_SIGN_PASS).
-# On Windows use tools/sign.ps1 instead.
 sign_file() {
     local file="$1"
     [ -n "${REMEDIATE_SIGN_PFX:-}" ] || return 0

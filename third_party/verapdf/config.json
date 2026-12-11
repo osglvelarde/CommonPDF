@@ -1,0 +1,356 @@
+{
+  "actions": [
+    {
+      "title": "Validation Report in HTML (veraPDF)",
+      "name": "verapdf_html_validation_report",
+      "desc": "Generate a PDF validation report in HTML format",
+      "icon": "bug_report",
+      "version": "v1.30.4",
+      "category": "Validation",
+      "returnCodes": [
+        0,
+        1
+      ],
+      "stdout": "${output_html}",
+      "program": "\"${action_path}/verapdf\" --profile \"${profile}\" --maxfailures \"${max_failures}\" --maxfailuresdisplayed \"${max_failures_displayed}\" ${show_checks} --format html \"${input_pdf}\"",
+      "args": [
+        {
+          "title": "Validation Profile File",
+          "name": "profile",
+          "desc": "Path to profile configuration file.",
+          "ext": "xml",
+          "type": "file_path",
+          "value": "",
+          "set": [
+            {
+              "desc": "PDF/UA-1",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-1.xml"
+            },
+            {
+              "desc": "PDF/UA-2",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-2.xml"
+            },
+            {
+              "desc": "PDF/UA-2 (ISO 32005)",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-2-ISO32005.xml"
+            },
+            {
+              "desc": "WCAG 2.2",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Complete",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Complete.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Dev",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Dev.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Machine",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Machine.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Dev",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Dev.xml"
+            },
+            {
+              "desc": "WTPDF 1.0 Accessibility",
+              "value": "${action_path}/profiles/PDF_UA/WTPDF-1-0-Accessibility.xml"
+            },
+            {
+              "desc": "WTPDF 1.0 Reuse",
+              "value": "${action_path}/profiles/PDF_UA/WTPDF-1-0-Reuse.xml"
+            },
+            {
+              "desc": "ISO-32000-1 Tagged",
+              "value": "${action_path}/profiles/PDF_UA/ISO-32000-1-Tagged.xml"
+            },
+            {
+              "desc": "ISO-32000-2 Tagged",
+              "value": "${action_path}/profiles/PDF_UA/ISO-32000-2-Tagged.xml"
+            },
+            {
+              "desc": "PDF/A-1A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-1A.xml"
+            },
+            {
+              "desc": "PDF/A-1B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-1B.xml"
+            },
+            {
+              "desc": "PDF/A-2A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2A.xml"
+            },
+            {
+              "desc": "PDF/A-2B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2B.xml"
+            },
+            {
+              "desc": "PDF/A-2U",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2U.xml"
+            },
+            {
+              "desc": "PDF/A-3A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3A.xml"
+            },
+            {
+              "desc": "PDF/A-3B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3B.xml"
+            },
+            {
+              "desc": "PDF/A-3U",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3U.xml"
+            },
+            {
+              "desc": "PDF/A-4",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4.xml"
+            },
+            {
+              "desc": "PDF/A-4E",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4E.xml"
+            },
+            {
+              "desc": "PDF/A-4F",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4F.xml"
+            }
+          ]
+        },
+        {
+          "name": "input_pdf",
+          "desc": "Path to PDF document you want to proccess",
+          "flags": 2,
+          "ext": "pdf",
+          "type": "file_path",
+          "value": ""
+        },
+        {
+          "name": "output_html",
+          "desc": "Path to validation report output",
+          "flags": 4,
+          "ext": "html",
+          "type": "file_path",
+          "value": ""
+        },
+        {
+          "title": "Show checks",
+          "name": "show_checks",
+          "desc": "Choose which validation results to include in the report.",
+          "type": "string",
+          "value": "",
+          "set": [
+            {
+              "desc": "Only Failed",
+              "value": ""
+            },
+            {
+              "desc": "All",
+              "value": "--passed"
+            }
+          ]
+        },
+        {
+          "title": "Failed checks limit",
+          "name": "max_failures",
+          "desc": "Value -1 runs validation without interuption.",
+          "type": "int",
+          "value": "-1"
+        },
+        {
+          "title": "Rule failed checks limit",
+          "name": "max_failures_displayed",
+          "desc": "Value -1 sets to unlimited rule checks displayed under each rule.",
+          "type": "int",
+          "value": "-1"
+        }
+      ],
+      "errors": {
+          "2": "Invalid command line parameters.",
+          "3": "Your system does not have enough available memory to validate the PDF.",
+          "4": "The PDF could not be found or opened.",
+          "6": "Could not read or write the file. Check permissions, file security settings or location, and disk space.",
+          "7": "The PDF appears damaged or invalid and could not be read.",
+          "8": "The PDF is encrypted. Unlock it or save an unprotected copy first.",
+          "9": "Validation stopped due to an unexpected error. Try again or contact support.",
+          "10": "Validation ran, but the report could not be generated. Try again or contact support.",
+          "12": "Validation was cancelled or interrupted. Try again or contact support."
+      }
+    },
+    {
+      "title": "Validation Report in XML (veraPDF)",
+      "name": "verapdf_xml_validation_report",
+      "desc": "Generate a PDF validation report in XML format",
+      "icon": "bug_report",
+      "version": "v1.30.4",
+      "category": "Validation",
+      "returnCodes": [
+        0,
+        1
+      ],
+      "stdout": "${output_xml}",
+      "program": "\"${action_path}/verapdf\" --profile \"${profile}\" --maxfailures \"${max_failures}\" --maxfailuresdisplayed \"${max_failures_displayed}\" ${show_checks} --format xml \"${input_pdf}\"",
+      "args": [
+        {
+          "title": "Validation Profile File",
+          "name": "profile",
+          "desc": "Path to profile configuration file.",
+          "ext": "xml",
+          "type": "file_path",
+          "value": "",
+          "set": [
+            {
+              "desc": "PDF/UA-1",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-1.xml"
+            },
+            {
+              "desc": "PDF/UA-2",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-2.xml"
+            },
+            {
+              "desc": "PDF/UA-2 (ISO 32005)",
+              "value": "${action_path}/profiles/PDF_UA/PDFUA-2-ISO32005.xml"
+            },
+            {
+              "desc": "WCAG 2.2",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Complete",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Complete.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Dev",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Dev.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Machine",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Machine.xml"
+            },
+            {
+              "desc": "WCAG 2.2 Dev",
+              "value": "${action_path}/profiles/PDF_UA/WCAG-2-2-Dev.xml"
+            },
+            {
+              "desc": "WTPDF 1.0 Accessibility",
+              "value": "${action_path}/profiles/PDF_UA/WTPDF-1-0-Accessibility.xml"
+            },
+            {
+              "desc": "WTPDF 1.0 Reuse",
+              "value": "${action_path}/profiles/PDF_UA/WTPDF-1-0-Reuse.xml"
+            },
+            {
+              "desc": "ISO-32000-1 Tagged",
+              "value": "${action_path}/profiles/PDF_UA/ISO-32000-1-Tagged.xml"
+            },
+            {
+              "desc": "ISO-32000-2 Tagged",
+              "value": "${action_path}/profiles/PDF_UA/ISO-32000-2-Tagged.xml"
+            },
+            {
+              "desc": "PDF/A-1A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-1A.xml"
+            },
+            {
+              "desc": "PDF/A-1B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-1B.xml"
+            },
+            {
+              "desc": "PDF/A-2A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2A.xml"
+            },
+            {
+              "desc": "PDF/A-2B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2B.xml"
+            },
+            {
+              "desc": "PDF/A-2U",
+              "value": "${action_path}/profiles/PDF_A/PDFA-2U.xml"
+            },
+            {
+              "desc": "PDF/A-3A",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3A.xml"
+            },
+            {
+              "desc": "PDF/A-3B",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3B.xml"
+            },
+            {
+              "desc": "PDF/A-3U",
+              "value": "${action_path}/profiles/PDF_A/PDFA-3U.xml"
+            },
+            {
+              "desc": "PDF/A-4",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4.xml"
+            },
+            {
+              "desc": "PDF/A-4E",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4E.xml"
+            },
+            {
+              "desc": "PDF/A-4F",
+              "value": "${action_path}/profiles/PDF_A/PDFA-4F.xml"
+            }
+          ]
+        },
+        {
+          "name": "input_pdf",
+          "desc": "Path to PDF document you want to proccess",
+          "flags": 2,
+          "ext": "pdf",
+          "type": "file_path",
+          "value": ""
+        },
+        {
+          "name": "output_xml",
+          "desc": "Path to validation report output",
+          "flags": 4,
+          "ext": "xml",
+          "type": "file_path",
+          "value": ""
+        },
+        {
+          "title": "Show checks",
+          "name": "show_checks",
+          "desc": "Choose which validation results to include in the report.",
+          "type": "string",
+          "value": "",
+          "set": [
+            {
+              "desc": "Only Failed",
+              "value": ""
+            },
+            {
+              "desc": "All",
+              "value": "--passed"
+            }
+          ]
+        },
+        {
+          "title": "Failed checks limit",
+          "name": "max_failures",
+          "desc": "Value -1 runs validation without interuption.",
+          "type": "int",
+          "value": "-1"
+        },
+        {
+          "title": "Rule failed checks limit",
+          "name": "max_failures_displayed",
+          "desc": "Value -1 sets to unlimited rule checks displayed under each rule.",
+          "type": "int",
+          "value": "-1"
+        }
+      ],
+      "errors": {
+          "2": "Invalid command line parameters.",
+          "3": "Your system does not have enough available memory to validate the PDF.",
+          "4": "The PDF could not be found or opened.",
+          "6": "Could not read or write the file. Check permissions, file security settings or location, and disk space.",
+          "7": "The PDF appears damaged or invalid and could not be read.",
+          "8": "The PDF is encrypted. Unlock it or save an unprotected copy first.",
+          "9": "Validation stopped due to an unexpected error. Try again or contact support.",
+          "10": "Validation ran, but the report could not be generated. Try again or contact support.",
+          "12": "Validation was cancelled or interrupted. Try again or contact support."
+      }
+    }
+  ]
+}

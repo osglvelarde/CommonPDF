@@ -22,7 +22,20 @@ describe("workspace layout", () => {
   it("starts with Tags above Properties on the right of the page", () => {
     const layout = defaultLayout();
     expect(layout.left).toBeNull();
+    expect(layout.bottom).toBeNull();
     expect(layout.right?.groups.map((g) => g.active)).toEqual(["tags", "properties"]);
+  });
+
+  it("opens the table editor under the page and keeps Properties on the right", () => {
+    const layout = reveal(defaultLayout(), "table");
+    expect(layout.bottom?.height).toBeGreaterThan(0);
+    expect(layout.right?.groups.map((g) => g.active)).toEqual(["tags", "properties"]);
+    expect(isOpen(layout, "table")).toBe(true);
+    const again = reveal(layout, "table");
+    expect(again.bottom).toEqual(layout.bottom);
+    const closed = closeTool(layout, "table");
+    expect(closed.bottom).toBeNull();
+    expect(reveal(closed, "table").bottom?.height).toBe(layout.bottom?.height);
   });
 
   it("docks, stacks, tabs, floats, and restores a closed tool", () => {

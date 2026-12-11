@@ -12,10 +12,10 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "CompanyName", "CommonPDF"
-      VALUE "FileDescription", "CommonPDF - PDF accessibility remediation"
+      VALUE "CompanyName", "iAccessiblePDF"
+      VALUE "FileDescription", "iAccessiblePDF - PDF accessibility remediation"
       VALUE "FileVersion", VER_STRING
-      VALUE "ProductName", "CommonPDF"
+      VALUE "ProductName", "iAccessiblePDF"
       VALUE "ProductVersion", VER_STRING
       VALUE "OriginalFilename", "CommonPDF.exe"
     END

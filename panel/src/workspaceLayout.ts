@@ -1,5 +1,5 @@
 /** Dockable remediation tools. One instance of each. */
-export const TOOLS = ["tags", "properties", "bookmarks", "content", "results", "search", "table", "document", "bulk"] as const;
+export const TOOLS = ["tags", "properties", "bookmarks", "content", "results", "search", "table", "verapdf", "document", "bulk"] as const;
 export type ToolId = (typeof TOOLS)[number];
 
 export const TOOL_LABEL: Record<ToolId, string> = {
@@ -10,6 +10,7 @@ export const TOOL_LABEL: Record<ToolId, string> = {
   results: "Checker Results",
   search: "Search Tags",
   table: "Table Editor",
+  verapdf: "veraPDF",
   document: "Document",
   bulk: "Bulk Tools",
 };
@@ -41,13 +42,16 @@ export interface FloatWin {
 export type Memory =
   | { kind: "tab"; side: "left" | "right"; groupIndex: number; tabIndex: number }
   | { kind: "group"; side: "left" | "right"; groupIndex: number }
-  | { kind: "float"; x: number; y: number; w: number; h: number };
+  | { kind: "float"; x: number; y: number; w: number; h: number }
+  | { kind: "bottom"; height: number };
 
 export interface WorkspaceLayout {
   version: 1;
   seq: number;
   left: Side | null;
   right: Side | null;
+  /** The focused data editor docked under the page. */
+  bottom: { height: number; tool: "table" | "verapdf" } | null;
   floats: FloatWin[];
   memory: Partial<Record<ToolId, Memory>>;
   lastActive: ToolId | null;
@@ -80,6 +84,7 @@ export function defaultLayout(): WorkspaceLayout {
         { id: "g2", tabs: ["properties"], active: "properties", size: 1 },
       ],
     },
+    bottom: null,
     floats: [],
     memory: {},
     lastActive: "tags",
@@ -96,6 +101,7 @@ function clone(layout: WorkspaceLayout): WorkspaceLayout {
     seq: layout.seq,
     left: layout.left ? { width: layout.left.width, groups: layout.left.groups.map(cloneGroup) } : null,
     right: layout.right ? { width: layout.right.width, groups: layout.right.groups.map(cloneGroup) } : null,
+    bottom: layout.bottom ? { height: layout.bottom.height, tool: layout.bottom.tool } : null,
     floats: layout.floats.map((f) => ({ ...f })),
     memory: { ...layout.memory },
     lastActive: layout.lastActive,
@@ -119,10 +125,13 @@ export function openTools(layout: WorkspaceLayout): ToolId[] {
   const ids: ToolId[] = [];
   for (const side of [layout.left, layout.right]) for (const g of side?.groups ?? []) ids.push(...g.tabs);
   ids.push(...layout.floats.map((f) => f.id));
+  if (layout.bottom) ids.push(layout.bottom.tool);
   return ids;
 }
 
-function locate(layout: WorkspaceLayout, id: ToolId): { side: "left" | "right"; group: number; tab: number } | { float: number } | null {
+type Place = { side: "left" | "right"; group: number; tab: number } | { float: number } | { bottom: true };
+
+function locate(layout: WorkspaceLayout, id: ToolId): Place | null {
   for (const side of ["left", "right"] as const) {
     const groups = layout[side]?.groups ?? [];
     for (let g = 0; g < groups.length; g++) {
@@ -131,12 +140,15 @@ function locate(layout: WorkspaceLayout, id: ToolId): { side: "left" | "right"; 
     }
   }
   const float = layout.floats.findIndex((f) => f.id === id);
-  return float >= 0 ? { float } : null;
+  if (float >= 0) return { float };
+  if (layout.bottom && id === layout.bottom.tool) return { bottom: true };
+  return null;
 }
 
 function rememberOf(layout: WorkspaceLayout, id: ToolId): Memory | null {
   const at = locate(layout, id);
   if (!at) return null;
+  if ("bottom" in at) return { kind: "bottom", height: layout.bottom?.height ?? 340 };
   if ("float" in at) {
     const f = layout.floats[at.float];
     return { kind: "float", x: f.x, y: f.y, w: f.w, h: f.h };
@@ -152,6 +164,7 @@ function extract(layout: WorkspaceLayout, id: ToolId): WorkspaceLayout {
   next.left = strip(next.left, id);
   next.right = strip(next.right, id);
   next.floats = next.floats.filter((f) => f.id !== id);
+  if (next.bottom && id === next.bottom.tool) next.bottom = null;
   if (next.lastActive === id) next.lastActive = openTools(next)[0] ?? null;
   return next;
 }
@@ -172,6 +185,10 @@ function activate(layout: WorkspaceLayout, id: ToolId): WorkspaceLayout {
   const next = clone(layout);
   const at = locate(next, id);
   if (!at) return next;
+  if ("bottom" in at) {
+    next.lastActive = id;
+    return next;
+  }
   if ("float" in at) {
     const z = Math.max(0, ...next.floats.map((f) => f.z)) + 1;
     next.floats[at.float] = { ...next.floats[at.float], z };
@@ -209,6 +226,13 @@ function addTab(layout: WorkspaceLayout, side: "left" | "right", groupIndex: num
 /** Opens a tool, or activates it when it is already visible. Reopening uses the last valid place. */
 export function reveal(layout: WorkspaceLayout, id: ToolId): WorkspaceLayout {
   if (!isTool(id)) return layout;
+  if (id === "table" || id === "verapdf") {
+    const at = locate(layout, id);
+    if (at && "bottom" in at) return activate(layout, id);
+    const remembered = layout.memory[id];
+    const height = remembered?.kind === "bottom" ? remembered.height : layout.bottom?.height ?? 340;
+    return openBottom(layout, id, height);
+  }
   if (isOpen(layout, id)) return activate(layout, id);
   const next = clone(layout);
   const mem = next.memory[id];
@@ -224,6 +248,29 @@ export function reveal(layout: WorkspaceLayout, id: ToolId): WorkspaceLayout {
     return next;
   }
   return dock(next, id, "right");
+}
+
+/** Puts the table editor under the page and keeps Properties on the right. */
+export function openTable(layout: WorkspaceLayout, height = 340): WorkspaceLayout {
+  return openBottom(layout, "table", height);
+}
+
+export function openBottom(layout: WorkspaceLayout, tool: "table" | "verapdf", height = 340): WorkspaceLayout {
+  const next = extract(layout, tool);
+  if (next.bottom) next.memory = { ...next.memory, [next.bottom.tool]: { kind: "bottom", height: next.bottom.height } };
+  next.bottom = { tool, height: Math.max(180, Math.round(height)) };
+  next.lastActive = tool;
+  if (isOpen(next, "properties")) return next;
+  const withProps = dock(next, "properties", "right");
+  withProps.lastActive = tool;
+  return withProps;
+}
+
+export function resizeBottom(layout: WorkspaceLayout, height: number): WorkspaceLayout {
+  if (!layout.bottom) return layout;
+  const next = clone(layout);
+  next.bottom = { tool: layout.bottom.tool, height: Math.max(180, Math.round(height)) };
+  return next;
 }
 
 function placeTab(layout: WorkspaceLayout, id: ToolId, side: "left" | "right", groupIndex: number, tabIndex: number): WorkspaceLayout {
@@ -246,20 +293,20 @@ export function dock(layout: WorkspaceLayout, id: ToolId, side: "left" | "right"
 
 export function placeBeside(layout: WorkspaceLayout, id: ToolId, target: ToolId, where: "above" | "below"): WorkspaceLayout {
   const at = locate(layout, target);
-  if (!at || "float" in at || id === target) return layout;
+  if (!at || !("side" in at) || id === target) return layout;
   const next = extract(layout, id);
   const again = locate(next, target);
-  if (!again || "float" in again) return dock(next, id, "right");
+  if (!again || !("side" in again)) return dock(next, id, "right");
   addGroup(next, again.side, again.group + (where === "below" ? 1 : 0), id);
   return next;
 }
 
 export function groupWith(layout: WorkspaceLayout, id: ToolId, target: ToolId): WorkspaceLayout {
   const at = locate(layout, target);
-  if (!at || "float" in at || id === target) return layout;
+  if (!at || !("side" in at) || id === target) return layout;
   const next = extract(layout, id);
   const again = locate(next, target);
-  if (!again || "float" in again) return dock(next, id, "right");
+  if (!again || !("side" in again)) return dock(next, id, "right");
   addTab(next, again.side, again.group, next[again.side]!.groups[again.group].tabs.length, id);
   return next;
 }
@@ -322,7 +369,7 @@ export function resizeStack(layout: WorkspaceLayout, side: "left" | "right", gro
 
 export function reorderTab(layout: WorkspaceLayout, id: ToolId, toIndex: number): WorkspaceLayout {
   const at = locate(layout, id);
-  if (!at || "float" in at) return layout;
+  if (!at || !("side" in at)) return layout;
   const next = clone(layout);
   const g = next[at.side]!.groups[at.group];
   g.tabs = g.tabs.filter((t) => t !== id);
@@ -374,6 +421,7 @@ function memoryFrom(value: unknown): Memory | null {
   const mem = value as Partial<Memory>;
   if (mem.kind === "float" && [mem.x, mem.y, mem.w, mem.h].every((n) => typeof n === "number" && Number.isFinite(n)))
     return { kind: "float", x: mem.x!, y: mem.y!, w: mem.w!, h: mem.h! };
+  if (mem.kind === "bottom" && typeof mem.height === "number" && Number.isFinite(mem.height)) return { kind: "bottom", height: mem.height };
   if (mem.kind === "group" && (mem.side === "left" || mem.side === "right") && typeof mem.groupIndex === "number")
     return { kind: "group", side: mem.side, groupIndex: mem.groupIndex };
   if (mem.kind === "tab" && (mem.side === "left" || mem.side === "right") && typeof mem.groupIndex === "number" && typeof mem.tabIndex === "number")
@@ -446,5 +494,10 @@ export function parseLayout(value: unknown): WorkspaceLayout {
   }
   const last = typeof raw.lastActive === "string" && isTool(raw.lastActive) ? raw.lastActive : "tags";
   const seq = typeof raw.seq === "number" && raw.seq > 0 ? raw.seq : base.seq;
-  return { version: 1, seq, left: cleanSide(left), right: cleanSide(right), floats, memory, lastActive: last };
+  const bottomRaw = raw.bottom && typeof raw.bottom === "object" ? raw.bottom as { height?: unknown; tool?: unknown } : null;
+  const height = bottomRaw?.height;
+  const tool: "table" | "verapdf" = bottomRaw?.tool === "verapdf" ? "verapdf" : "table";
+  const bottom = typeof height === "number" && Number.isFinite(height) && !seen.has(tool) ? { tool, height: Math.max(180, height) } : null;
+  if (bottom) seen.add(bottom.tool);
+  return { version: 1, seq, left: cleanSide(left), right: cleanSide(right), bottom, floats, memory, lastActive: last };
 }

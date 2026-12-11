@@ -1,4 +1,4 @@
-# CommonPDF
+# iAccessiblePDF
 
 A standalone, keyboard-first PDF accessibility remediation app for Windows
 (`CommonPDF.exe`). It does not need Adobe Acrobat. Open a PDF, fix its tags with
@@ -30,8 +30,8 @@ plug-in panel had:
 1. Run `CommonPDF-Setup-<version>.exe`. It installs for your Windows account only
    and does not need administrator rights. Windows SmartScreen warns because the
    installer is not signed yet: choose **More info → Run anyway**.
-2. Start **CommonPDF** from the Start menu, or right-click a PDF and choose
-   **Remediate with CommonPDF**.
+2. Start **iAccessiblePDF** from the Start menu, or right-click a PDF and choose
+   **Remediate with iAccessiblePDF**.
 
 There is also a portable zip: unzip it anywhere and run `CommonPDF.exe`.
 Both need the Microsoft Edge WebView2 Runtime, which is included with Windows 11 and
@@ -39,7 +39,7 @@ current Windows 10.
 
 ## Updates
 
-The toolbar has an **Updates** button. On startup CommonPDF checks for a newer
+The toolbar has an **Updates** button. On startup iAccessiblePDF checks for a newer
 installer. When it finds one the button turns into **Update to x.y.z**. Clicking it
 downloads the installer, closes the app, installs over this copy, and reopens it.
 Unsaved work is discarded after a confirmation. Your settings, templates and backups
@@ -87,8 +87,8 @@ Everything per user lives in `%LOCALAPPDATA%\CommonPDF`:
 `backups` (a copy of each file before its first save) and `commonpdf.log`.
 
 - **Shared folder:** set it in **Bulk → Team settings**, or install with
-  `CommonPDF-Setup-0.3.2.exe /S /SHARED=\\server\remediation\shared`.
-- `/NOASSOC` skips the "Remediate with CommonPDF" entry on PDF files.
+  `CommonPDF-Setup-0.3.8.exe /S /SHARED=\\server\remediation\shared`.
+- `/NOASSOC` skips the "Remediate with iAccessiblePDF" entry on PDF files.
 - **Signing:** set `REMEDIATE_SIGN_PFX` (and `REMEDIATE_SIGN_PASS`) before
   `./build.sh app` to sign the exe and installer with osslsigncode, or use
   `tools/sign.ps1` on Windows.
@@ -153,7 +153,7 @@ with right-click → Inspect.
 
 ## First test on Windows: checklist
 
-1. Install, start CommonPDF, **Ctrl+O** a tagged PDF: pages render and the tag tree loads.
+1. Install, start iAccessiblePDF, **Ctrl+O** a tagged PDF: pages render and the tag tree loads.
 2. Click text on the page: its tag is outlined and selected in the panel. **J/K** follow on the page.
 3. Press **2** (H2), **E** on a Figure to type alt text; **Ctrl+Z / Ctrl+Y**.
 4. **Alt+2** on a page with untagged content: orange outlines; **1**/**Enter**/**A** tag or artifact it.

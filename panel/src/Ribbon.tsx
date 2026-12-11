@@ -39,6 +39,28 @@ export interface RibbonFileProps {
   onResetLayout?: () => void;
 }
 
+const RIBBON_MIN = 84;
+const RIBBON_MAX = 420;
+const RIBBON_HEIGHT_KEY = "commonpdf:ribbonHeight";
+
+function readRibbonHeight(): number {
+  try {
+    const n = Number(localStorage.getItem(RIBBON_HEIGHT_KEY));
+    if (Number.isFinite(n)) return Math.max(RIBBON_MIN, Math.min(RIBBON_MAX, n));
+  } catch {
+    /* private mode or a host without storage */
+  }
+  return RIBBON_MIN;
+}
+
+function storeRibbonHeight(height: number) {
+  try {
+    localStorage.setItem(RIBBON_HEIGHT_KEY, String(height));
+  } catch {
+    /* the size still applies for this session */
+  }
+}
+
 const HEADINGS = ["H1", "H2", "H3", "H4", "H5", "H6"];
 const OTHER = [
   ["Span", "Span"],
@@ -278,7 +300,7 @@ function TagRibbon({ mode, engine, state }: { mode: "insert" | "convert"; engine
     tagged: !!state.doc.tagged,
     view: state.view,
     selectionCount: state.selection.length,
-    contentPaths: state.view === "content" ? (state.contentPick?.paths.length ?? 0) : 0,
+    contentPaths: state.pageSelection.length || state.contentSelection.length || (state.view === "content" ? (state.contentPick?.paths.length ?? 0) : 0),
   };
   const reason = mode === "insert" ? insertReason(ctx) : convertReason(ctx);
   const roles = roleMapMenuTypes(
@@ -294,10 +316,10 @@ function TagRibbon({ mode, engine, state }: { mode: "insert" | "convert"; engine
       engine.info(reason);
       return;
     }
-    if (mode === "insert") void engine.insertRole(type);
-    else engine.run(`tag:${type}`);
+    if (mode === "insert") engine.run(`wrap:${type}`);
+    else engine.run(`convert:${type}`);
   };
-  const tip = (type: string) => engine.shortcutFor(`tag:${type}`);
+  const tip = (type: string) => engine.shortcutFor(mode === "insert" ? `wrap:${type}` : `convert:${type}`);
   const id = (type: string) => `ribbon-${mode}-${type}`;
 
   return (
@@ -360,7 +382,7 @@ function TagRibbon({ mode, engine, state }: { mode: "insert" | "convert"; engine
       <div className="rgroup" role="group" aria-label="Structure">
         <div className="cmds">
           <CmdButton
-            label="Wrap in Parent"
+             label="Insert Parent Tag"
             reason={wrapReason(ctx)}
             shortcut={prettyChord(engine.shortcutFor("wrap"))}
             testId="ribbon-wrap"
@@ -369,7 +391,7 @@ function TagRibbon({ mode, engine, state }: { mode: "insert" | "convert"; engine
               if (why) engine.info(why);
               else engine.run("wrap");
             }}
-          />
+                 />
           <CmdButton
             label="Create Tag Tree"
             primary
@@ -380,7 +402,7 @@ function TagRibbon({ mode, engine, state }: { mode: "insert" | "convert"; engine
               if (why) engine.info(why);
               else void engine.initTags();
             }}
-          />
+                 />
         </div>
         <div className="cap">Structure</div>
       </div>
@@ -399,6 +421,7 @@ const WINDOWS: Array<{ id: string; label: string; group: string; icon: string }>
   { id: "search", label: "Search Tags", group: "Checking", icon: "search" },
   { id: "roles", label: "Role Map", group: "Checking", icon: "list" },
   { id: "table", label: "Table Editor", group: "Checking", icon: "table" },
+  { id: "verapdf", label: "veraPDF", group: "Checking", icon: "check" },
   { id: "fonts", label: "Fonts", group: "Tools", icon: "doc" },
   { id: "fields", label: "Form Tooltips", group: "Tools", icon: "doc" },
   { id: "bulk", label: "Bulk Tools", group: "Tools", icon: "list" },
@@ -428,6 +451,8 @@ function windowPressed(id: string, state: EngineState): boolean {
       return state.view === "document" && section === "roles";
     case "table":
       return state.view === "table";
+    case "verapdf":
+      return state.view === "verapdf";
     case "fonts":
       return state.view === "document" && section === "fonts";
     case "fields":
@@ -463,6 +488,8 @@ function openWindow(engine: Engine, id: string) {
       return engine.openTool("document", "roles");
     case "table":
       return engine.openTool("table");
+    case "verapdf":
+      return engine.openTool("verapdf");
     case "fonts":
       return engine.openTool("document", "fonts");
     case "fields":
@@ -478,6 +505,10 @@ function openWindow(engine: Engine, id: string) {
 
 export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineState; file: RibbonFileProps }) {
   const [tab, setTab] = useState<RibbonTab>("insert");
+  const [ribbonHeight, setRibbonHeight] = useState(readRibbonHeight);
+  const [resizing, setResizing] = useState(false);
+  const ribbonHeightRef = useRef(ribbonHeight);
+  ribbonHeightRef.current = ribbonHeight;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const docReason = documentReason(file.docOpen);
 
@@ -507,7 +538,7 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
   return (
     <div className="ribbon" data-ribbon-field data-testid="ribbon">
       <div className="qa" role="toolbar" aria-label="Quick access">
-        <span className="brand">CommonPDF</span>
+        <span className="brand">iAccessiblePDF</span>
         <button type="button" data-testid="open" title="Open a PDF (Ctrl+O)" onClick={file.onOpen}>
           <Glyph name="open" /> Open
         </button>
@@ -530,13 +561,13 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
         {file.docOpen && file.zoomLabel && (
           <>
             <span className="sep" />
-            <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onClick={file.onZoomOut}>
+            <button type="button" title="Zoom out (Ctrl+- or Ctrl+scroll)" aria-label="Zoom out" onClick={file.onZoomOut}>
               −
             </button>
             <span className="zoom" data-testid="zoom">
               {file.zoomLabel}
             </span>
-            <button type="button" title="Zoom in (Ctrl+=)" aria-label="Zoom in" onClick={file.onZoomIn}>
+            <button type="button" title="Zoom in (Ctrl+= or Ctrl+scroll)" aria-label="Zoom in" onClick={file.onZoomIn}>
               +
             </button>
             <button type="button" className={file.fitWidth ? "on" : ""} title="Fit width (Ctrl+0)" onClick={file.onFit}>
@@ -584,9 +615,53 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
         ))}
       </div>
 
-      <div className="ribbon-body" id={`ribbon-panel-${tab}`} role="tabpanel" aria-labelledby={`ribbon-tab-${tab}`} data-testid="ribbon-body">
-        {tab === "settings" ? (
-          <>
+      <div className="ribbon-body" id={`ribbon-panel-${tab}`} role="tabpanel" aria-labelledby={`ribbon-tab-${tab}`} data-testid="ribbon-body" style={{ height: ribbonHeight }}>
+         {tab === "settings" ? (
+           <>
+            <div className="rgroup" role="group" aria-label="Selection Tool">
+              <div className="cmds wrap">
+                {(["content", "text", "character", "word", "line", "paragraph", "rectangle", "structure"] as const).map((mode) => (
+                  <CmdButton key={mode} label={`${mode[0].toUpperCase()}${mode.slice(1)} Selection`} pressed={state.selectionMode === mode} reason={null} testId={`selection-mode-${mode}`} onClick={() => engine.setSelectionMode(mode)} />
+                ))}
+             </div>
+             <div className="rgroup" role="group" aria-label="Rectangle selection behavior">
+               <label className="rcontrol">Rectangle <select value={state.settings.rectangleBehavior ?? "intersecting"} onChange={(e) => engine.setRectangleBehavior(e.target.value as "intersecting" | "contained")}><option value="intersecting">Intersecting</option><option value="contained">Fully contained</option></select></label>
+               <div className="cap">Rectangle</div>
+             </div>
+             <div className="rgroup" role="group" aria-label="Selection Behavior">
+               <div className="cmds wrap">{([ ["revealTags", "Reveal tags"], ["revealUntagged", "Reveal untagged"], ["navigate", "Navigate"], ["expandParents", "Expand parents"], ["parentBoundaries", "Parent boundaries"], ["autoScroll", "Auto-scroll"], ["overlapCycling", "Object cycling"], ["preserveBetweenPanels", "Preserve between panels"] ] as const).map(([key, label]) => <button key={key} type="button" className={`rbtn${state.settings.selectionBehavior?.[key] ? " on" : ""}`} aria-pressed={!!state.settings.selectionBehavior?.[key]} onClick={() => engine.setSelectionBehavior({ [key]: !state.settings.selectionBehavior?.[key] })}>{label}</button>)}</div>
+               <div className="cap">Selection Behavior</div>
+             </div>
+              <div className="cap">Selection Tool</div>
+            </div>
+            <div className="rgroup" role="group" aria-label="Selection Filters">
+              <div className="cmds wrap">
+                {(["text", "images", "paths", "forms", "annotations", "formFields", "tagged", "untagged", "artifacts"] as const).map((filter) => (
+                  <button key={filter} type="button" className={`rbtn${state.selectionFilters[filter] ? " on" : ""}`} aria-pressed={state.selectionFilters[filter]} data-testid={`selection-filter-${filter}`} onClick={() => engine.setSelectionFilters({ [filter]: !state.selectionFilters[filter] })}>{filter === "formFields" ? "Form fields" : filter[0].toUpperCase() + filter.slice(1)}</button>
+                ))}
+              </div>
+              <div className="cap">Selection Filters</div>
+            </div>
+            <div className="rgroup" role="group" aria-label="Highlight Settings">
+              <div className="cmds wrap">
+                {(["#d81b60", "#1976d2", "#2e7d32", "#ef6c00", "#c62828", "#00acc1", "#f9a825"] as const).map((color) => <button key={color} type="button" className="rbtn" aria-label={`Highlight ${color}`} title={`Highlight ${color}`} onClick={() => engine.setHighlight({ color })} style={{ color }}>●</button>)}
+                <label className="rcontrol">Opacity <input type="range" min="0.05" max="0.6" step="0.05" value={state.highlight.fillOpacity} onChange={(e) => engine.setHighlight({ fillOpacity: Number(e.target.value) })} /></label>
+                <label className="rcontrol">Outline <input type="range" min="1" max="6" step="1" value={state.highlight.outlineWidth} onChange={(e) => engine.setHighlight({ outlineWidth: Number(e.target.value) })} /></label>
+                <label className="rcontrol">Custom <input type="color" value={state.highlight.color} onChange={(e) => engine.setHighlight({ color: e.target.value })} /></label>
+                <button type="button" className={`rbtn${state.highlight.showOutline ? " on" : ""}`} onClick={() => engine.setHighlight({ showOutline: !state.highlight.showOutline })}>Outline</button>
+                <button type="button" className={`rbtn${state.highlight.showFill ? " on" : ""}`} onClick={() => engine.setHighlight({ showFill: !state.highlight.showFill })}>Fill</button>
+                <button type="button" className={`rbtn${state.highlight.autoScroll ? " on" : ""}`} onClick={() => engine.setHighlight({ autoScroll: !state.highlight.autoScroll })}>Auto scroll</button>
+              </div>
+              <div className="cap">Highlight Settings</div>
+            </div>
+            <div className="rgroup" role="group" aria-label="Remediation">
+              <label className="rcontrol">Empty tags
+                <select value={state.settings.emptyTagPolicy} onChange={(e) => engine.setEmptyTagPolicy(e.target.value as "keep" | "remove" | "ask")}>
+                  <option value="keep">Keep empty tags</option><option value="remove">Remove automatically</option><option value="ask">Ask before removing</option>
+                </select>
+              </label>
+              <div className="cap">Remediation</div>
+            </div>
             <div className="rgroup" role="group" aria-label="Page">
               <div className="cmds">
                 <CmdButton
@@ -596,14 +671,18 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
                   reason={docReason}
                   shortcut={prettyChord(engine.shortcutFor("readingOrder"))}
                   testId="ribbon-reading-order"
-                  onClick={() => (docReason ? engine.info(docReason) : engine.run("readingOrder"))}
-                />
+                   onClick={() => (docReason ? engine.info(docReason) : engine.run("readingOrder"))}
+                 />
+                <CmdButton label="Trace reading order" icon="order" pressed={state.orderTrace} reason={docReason} testId="ribbon-reading-order-trace" onClick={() => (docReason ? engine.info(docReason) : engine.toggleOrderTrace())} />
               </div>
               <div className="cap">Page</div>
             </div>
             <div className="rgroup" role="group" aria-label="Document">
               <div className="cmds wrap">
                 <CmdButton label="Title" reason={docReason} testId="ribbon-doc-title" onClick={() => goDoc("meta", "meta-title")} />
+                <CmdButton label="Author" reason={docReason} testId="ribbon-doc-author" onClick={() => goDoc("meta", "meta-author")} />
+                <CmdButton label="Subject" reason={docReason} testId="ribbon-doc-subject" onClick={() => goDoc("meta", "meta-subject")} />
+                <CmdButton label="Keywords" reason={docReason} testId="ribbon-doc-keywords" onClick={() => goDoc("meta", "meta-keywords")} />
                 <CmdButton label="Language" reason={docReason} testId="ribbon-doc-lang" onClick={() => goDoc("meta", "meta-lang")} />
                 <CmdButton label="Display document title" reason={docReason} testId="ribbon-doc-display" onClick={() => goDoc("meta", "meta-display")} />
                 <CmdButton label="PDF/UA identifier" reason={docReason} testId="ribbon-doc-pdfua" onClick={() => goDoc("meta", "meta-pdfua")} />
@@ -613,12 +692,13 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
             </div>
             <div className="rgroup" role="group" aria-label="Application">
               <div className="cmds">
+                <CmdButton label="Keyboard Shortcuts" reason={null} testId="ribbon-keyboard-shortcuts" onClick={() => engine.openTool("bulk", "shortcuts")} />
                 <button
                   type="button"
                   className={`rbtn primary${file.offer ? " update" : ""}`}
                   data-testid="update"
                   disabled={file.updating}
-                  title={file.offer ? `Install CommonPDF ${file.offer.version} and restart` : "Check for a new version"}
+                  title={file.offer ? `Install iAccessiblePDF ${file.offer.version} and restart` : "Check for a new version"}
                   onClick={file.onUpdate}
                 >
                   <Glyph name="check" />
@@ -661,6 +741,60 @@ export function Ribbon({ engine, state, file }: { engine: Engine; state: EngineS
         )}
         <div className="ribbon-fill" />
       </div>
+      <div
+        className={`ribbon-resize${resizing ? " dragging" : ""}`}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize ribbon"
+        aria-valuemin={RIBBON_MIN}
+        aria-valuemax={RIBBON_MAX}
+        aria-valuenow={ribbonHeight}
+        title="Drag to make the ribbon taller. Double-click to reset."
+        tabIndex={0}
+        data-testid="ribbon-resize"
+        onDoubleClick={() => {
+          setRibbonHeight(RIBBON_MIN);
+          storeRibbonHeight(RIBBON_MIN);
+        }}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 48 : 16;
+          let next = ribbonHeight;
+          if (e.key === "ArrowDown") next = ribbonHeight + step;
+          else if (e.key === "ArrowUp") next = ribbonHeight - step;
+          else if (e.key === "Home") next = RIBBON_MIN;
+          else if (e.key === "End") next = RIBBON_MAX;
+          else return;
+          e.preventDefault();
+          e.stopPropagation();
+          next = Math.max(RIBBON_MIN, Math.min(RIBBON_MAX, next));
+          setRibbonHeight(next);
+          storeRibbonHeight(next);
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const handle = e.currentTarget;
+          handle.setPointerCapture(e.pointerId);
+          const startY = e.clientY;
+          const startH = ribbonHeightRef.current;
+          setResizing(true);
+          const move = (ev: PointerEvent) => {
+            const next = Math.max(RIBBON_MIN, Math.min(RIBBON_MAX, startH + ev.clientY - startY));
+            setRibbonHeight(next);
+          };
+          const up = (ev: PointerEvent) => {
+            setResizing(false);
+            handle.removeEventListener("pointermove", move);
+            handle.removeEventListener("pointerup", up);
+            handle.removeEventListener("pointercancel", up);
+            if (handle.hasPointerCapture(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+            storeRibbonHeight(ribbonHeightRef.current);
+          };
+          handle.addEventListener("pointermove", move);
+          handle.addEventListener("pointerup", up);
+          handle.addEventListener("pointercancel", up);
+        }}
+      />
     </div>
   );
 }

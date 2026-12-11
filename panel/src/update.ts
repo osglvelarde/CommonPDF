@@ -109,7 +109,7 @@ export async function checkForUpdate(
   const offer = newer(shared, github);
   if (offer) return { offer, message: "" };
   const here = versionText(current);
-  if (reached && status === 200) return { offer: null, message: `CommonPDF ${here} is up to date.` };
+  if (reached && status === 200) return { offer: null, message: `iAccessiblePDF ${here} is up to date.` };
   if (!reached) return { offer: null, message: "Couldn't reach GitHub to check for updates. Try again when this PC is online." };
   if (status === 404)
     return {

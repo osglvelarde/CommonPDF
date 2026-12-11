@@ -38,7 +38,15 @@ export function DemoShell({ engine, host }: { engine: Engine; host: DemoHost }) 
   const highlighted = hs.selected ? subtreeIds(hs.tree, hs.selected) : new Set<number>();
   const contentHl = new Set(hs.contentHl);
   const pages = [0, 1];
-  const labelled = new Set<number>();
+  const pageOrder = new Map<number, Map<number, number>>();
+  for (const pg of pages) {
+    const order = new Map<number, number>();
+    let n = 0;
+    for (const id of hs.marks.keys()) {
+      if (hs.boxes.some((b) => b.page === pg && b.owner === id && !b.artifact)) order.set(id, ++n);
+    }
+    pageOrder.set(pg, order);
+  }
 
   return (
     <div className="demo">
@@ -76,8 +84,7 @@ export function DemoShell({ engine, host }: { engine: Engine; host: DemoHost }) 
               {hs.boxes
                 .filter((b) => b.page === pg)
                 .map((b) => {
-                  const mark = b.owner && !b.artifact && !labelled.has(b.owner) ? hs.marks.get(b.owner) : undefined;
-                  if (mark !== undefined) labelled.add(b.owner);
+                  const mark = b.owner && !b.artifact ? pageOrder.get(pg)?.get(b.owner) : undefined;
                   const cls = [
                     "box",
                     b.kind,

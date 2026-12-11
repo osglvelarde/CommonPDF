@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -136,6 +136,20 @@ test("tagged PDF: click to select, retag, undo, document settings, save", async 
   await page.waitForTimeout(800);
 });
 
+test("opens a second PDF without retaining the first page viewport", async ({ page }) => {
+  await openApp(page);
+  await openFile(page, fixture("table.pdf"));
+  await expect(page.getByTestId("file-name")).toHaveText("table.pdf");
+
+  const open = page.getByTestId("open");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), open.click()]);
+  await chooser.setFiles({ name: "second-table.pdf", mimeType: "application/pdf", buffer: readFileSync(fixture("table.pdf")) });
+
+  await expect(page.getByTestId("file-name")).toHaveText("second-table.pdf");
+  await expect(page.locator(".page.rendered").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("page-0")).toBeVisible();
+});
+
 test("untagged PDF: create the tag tree, tag content from the Content view, undo, save", async ({ page }) => {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -174,7 +188,7 @@ test("untagged PDF: create the tag tree, tag content from the Content view, undo
   await expect(page.getByTestId("content-list")).toContainText("Everything on this page is tagged");
 
   await key(page, "Alt+1");
-  await expect(page.locator(".tree .row")).toHaveCount(3);
+  await expect(page.locator(".tree .row")).toHaveCount(4);
   await key(page, "Control+s");
   await expect(page.getByTestId("dirty")).toHaveCount(0);
 

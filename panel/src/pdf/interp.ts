@@ -1,5 +1,5 @@
-import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream, type PDFContext, type PDFObject } from "pdf-lib";
-import { dictGet, parseContent, type Op, type Operand } from "./content";
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream, type PDFContext, type PDFObject } from "pdf-lib";
+import { artifactClass, dictGet, parseContent, type Op, type Operand } from "./content";
 import { loadFont, type FontModel } from "./fonts";
 
 export type Matrix = [number, number, number, number, number, number];
@@ -26,6 +26,17 @@ export interface Unit {
   inner?: number[];
   /** Form XObject whose content is untagged inside (no MCIDs, not an artifact). */
   innerUntagged?: boolean;
+  chars?: Array<{ char: string; index: number; bbox: BBox; element?: number; byteStart?: number; byteEnd?: number; encodedStart?: number; encodedEnd?: number; code?: number; cid?: number; glyphId?: number; cluster?: number; advance?: number }>;
+  textSource?: { operator: string; source?: [number, number]; font: string; encoding: string; vertical: boolean; matrix: Matrix; fontSize: number; charSpacing: number; wordSpacing: number; horizontalScale: number; rise: number; elements: Array<{ index: number; source?: [number, number]; bytes?: Uint8Array; adjustment?: number }> };
+  markedContent?: Array<{ tag: string; mcid?: number; artifact: boolean; actualText?: string; alt?: string; classification?: string }>;
+  /** Page-stream index of the artifact marker that owns this unit, when it can be edited there. */
+  artifactAt?: number;
+  artifactClass?: string;
+  objectRef?: string;
+  invocation?: string;
+  shared?: boolean;
+  /** The source show string is one byte per decoded code. */
+  singleByte?: boolean;
 }
 
 export interface McInfo {
@@ -120,6 +131,23 @@ interface FormSummary {
   fs: number;
   mcids: number[];
   untagged: boolean;
+  occurrences: number;
+  units: Unit[];
+}
+
+function bytesText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) { let out = ""; for (let i = 2; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes[i] * 256 + bytes[i + 1]); return out; }
+  return String.fromCharCode(...bytes);
+}
+
+function propertyText(operand: Operand | undefined, key: string): string | undefined {
+  if (operand?.t === "dict") { const value = dictGet(operand, key); return value?.t === "str" ? bytesText(value.b) : undefined; }
+  if (operand?.t !== "name") return undefined;
+  return undefined;
+}
+
+function pdfText(value: PDFObject | undefined): string | undefined {
+  return value instanceof PDFString || value instanceof PDFHexString ? value.decodeText() : undefined;
 }
 
 interface GState {
@@ -145,11 +173,6 @@ function fontFor(sc: ScanContext, resources: PDFDict | undefined, name: string):
   return f;
 }
 
-function decodeShow(font: FontModel | null, b: Uint8Array): string {
-  if (!font) return "";
-  return font.codes(b).map((c) => font.unicode(c)).join("");
-}
-
 /**
  * Walks the operators of a page (or form) and records every painting operation
  * with its bounding box, marked-content id and artifact state.
@@ -164,7 +187,7 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
   let tlm: Matrix = ID;
   let bt = -1;
   let btCount = 0;
-  const mc: Array<{ tag: string; mcid?: number; artifact: boolean }> = [];
+  const mc: Array<{ tag: string; mcid?: number; artifact: boolean; actualText?: string; alt?: string; classification?: string; at: number }> = [];
   let pathStart = -1;
   let pathBox: BBox | null = null;
   let cx = 0;
@@ -175,11 +198,16 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
   const current = () => {
     let mcid: number | undefined;
     let artifact = false;
+    let artifactAt: number | undefined;
+    let artifactName: string | undefined;
     for (let k = mc.length - 1; k >= 0; k--) {
       if (mcid === undefined && mc[k].mcid !== undefined) mcid = mc[k].mcid;
-      if (mc[k].artifact) artifact = true;
+      if (mc[k].artifact) {
+        artifact = true;
+        if (artifactAt === undefined) { artifactAt = mc[k].at; artifactName = mc[k].classification; }
+      }
     }
-    return { mcid, artifact };
+    return { mcid, artifact, artifactAt: depth === 0 ? artifactAt : undefined, artifactClass: artifactName, markedContent: mc.map(({ at: _at, ...x }) => x) };
   };
 
   const point = (x: number, y: number) => {
@@ -192,35 +220,44 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
   const show = (i: number, parts: Array<Uint8Array | number>) => {
     const font = gs.font;
     let adv = 0;
+    let encoded = 0;
     let text = "";
-    for (const p of parts) {
-      if (typeof p === "number") {
-        const d = (-p / 1000) * gs.fs * gs.th;
-        adv += d;
-        if (p < -180 && text && !text.endsWith(" ")) text += " ";
-        continue;
-      }
-      const codes = font ? font.codes(p) : Array.from(p);
-      for (const c of codes) {
-        const w = font ? font.width(c) : 500;
-        const ws = font?.singleByte && c === 32 ? gs.tw : 0;
-        adv += ((w / 1000) * gs.fs + gs.tc + ws) * gs.th;
-      }
-      text += decodeShow(font, p);
-    }
     const asc = ((font?.ascent ?? 800) / 1000) * gs.fs + gs.rise;
     const desc = ((font?.descent ?? -200) / 1000) * gs.fs + gs.rise;
     const m = mul(tm, gs.ctm);
-    const bbox = rectBox(m, Math.min(0, adv), Math.min(desc, asc), Math.max(0, adv), Math.max(desc, asc));
-    const size = Math.abs(gs.fs) * Math.hypot(m[2], m[3]);
-    const { mcid, artifact } = current();
-    units.push({ start: i, end: i, kind: "text", bbox, mcid, artifact, text, fs: Math.round(size * 10) / 10, bt });
-    tm = mul([1, 0, 0, 1, adv, 0], tm);
+    const chars: NonNullable<Unit["chars"]> = [];
+    const sourceElements = ops[i].op === "TJ" && ops[i].args[0]?.t === "arr" ? ops[i].args[0].v : ops[i].args.filter((a) => a.t === "str");
+    for (const [element, p] of parts.entries()) {
+      if (typeof p === "number") {
+        const d = (-p / 1000) * gs.fs * gs.th;
+        adv += d;
+        continue;
+      }
+      const glyphs = font ? font.glyphs(p) : Array.from(p, (code, byteStart) => ({ code, cid: code, glyphId: undefined as number | undefined, unicode: String.fromCharCode(code), byteStart, byteEnd: byteStart + 1, width: 500 }));
+      for (const [cluster, glyph] of glyphs.entries()) {
+        const c = glyph.code, w = glyph.width;
+        const ws = font?.singleByte && c === 32 ? gs.tw : 0;
+        const vertical = !!font?.vertical;
+        const advance = vertical ? ((font?.vwidth?.(glyph.cid) ?? w) / 1000) * gs.fs : ((w / 1000) * gs.fs + gs.tc + ws) * gs.th;
+        const box = vertical
+          ? rectBox(m, -gs.fs / 2, Math.min(adv, adv - advance), gs.fs / 2, Math.max(adv, adv - advance))
+          : rectBox(m, Math.min(adv, adv + advance), Math.min(desc, asc), Math.max(adv, adv + advance), Math.max(desc, asc));
+        for (const char of glyph.unicode) { chars.push({ char, index: chars.length, bbox: box, element, byteStart: glyph.byteStart, byteEnd: glyph.byteEnd, encodedStart: encoded + glyph.byteStart, encodedEnd: encoded + glyph.byteEnd, code: glyph.code, cid: glyph.cid, glyphId: glyph.glyphId, cluster, advance }); text += char; }
+        adv += advance;
+      }
+      encoded += p.length;
+    }
+    const vertical = !!font?.vertical;
+    const bbox = vertical ? rectBox(m, -gs.fs / 2, Math.min(0, -adv), gs.fs / 2, Math.max(0, -adv)) : rectBox(m, Math.min(0, adv), Math.min(desc, asc), Math.max(0, adv), Math.max(desc, asc));
+    const size = Math.abs(gs.fs) * Math.hypot(vertical ? m[0] : m[2], vertical ? m[1] : m[3]);
+    const owner = current();
+    units.push({ start: i, end: i, kind: "text", bbox, mcid: owner.mcid, artifact: owner.artifact, artifactAt: owner.artifactAt, artifactClass: owner.artifactClass, markedContent: owner.markedContent, text, fs: Math.round(size * 10) / 10, bt, chars, singleByte: !!font?.singleByte, textSource: { operator: ops[i].op, source: ops[i].src, font: font?.name ?? "", encoding: font?.encoding ?? "Unknown", vertical, matrix: [...m], fontSize: gs.fs, charSpacing: gs.tc, wordSpacing: gs.tw, horizontalScale: gs.th, rise: gs.rise, elements: sourceElements.map((x, index) => ({ index, source: x.src, bytes: x.t === "str" ? x.b : undefined, adjustment: x.t === "num" ? x.v : undefined })) } });
+    tm = mul(vertical ? [1, 0, 0, 1, 0, -adv] : [1, 0, 0, 1, adv, 0], tm);
   };
 
   const paint = (i: number, kind: UnitKind, bbox: BBox, extra: Partial<Unit> = {}) => {
-    const { mcid, artifact } = current();
-    units.push({ start: i, end: i, kind, bbox, mcid, artifact, text: "", fs: 0, bt, ...extra });
+    const owner = current();
+    units.push({ start: i, end: i, kind, bbox, mcid: owner.mcid, artifact: owner.artifact, artifactAt: owner.artifactAt, artifactClass: owner.artifactClass, markedContent: owner.markedContent, text: "", fs: 0, bt, ...extra });
   };
 
   for (let i = 0; i < ops.length; i++) {
@@ -325,8 +362,8 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
         if (pathBox && pathStart >= 0) {
           const b: BBox = pathBox;
           const box: BBox = [b[0] - 0.25, b[1] - 0.25, b[2] + 0.25, b[3] + 0.25];
-          const { mcid, artifact } = current();
-          units.push({ start: pathStart, end: i, kind: "path", bbox: box, mcid, artifact, text: "", fs: 0, bt });
+          const owner = current();
+          units.push({ start: pathStart, end: i, kind: "path", bbox: box, mcid: owner.mcid, artifact: owner.artifact, artifactAt: owner.artifactAt, artifactClass: owner.artifactClass, markedContent: owner.markedContent, text: "", fs: 0, bt });
         }
         pathStart = -1;
         pathBox = null;
@@ -356,7 +393,7 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
           const key = raw instanceof PDFRef ? raw.toString() : `form${i}`;
           let summary = sc.forms.get(key);
           if (!summary && depth < 8) {
-            summary = { bbox: null, text: "", fs: 0, mcids: [], untagged: false };
+            summary = { bbox: null, text: "", fs: 0, mcids: [], untagged: false, occurrences: 0, units: [] };
             sc.forms.set(key, summary);
             const data = streamData(sc.ctx, raw);
             if (data) {
@@ -368,9 +405,11 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
               summary.fs = Math.max(0, ...inner.units.map((u) => u.fs));
               summary.mcids = [...inner.mcids.keys()];
               summary.untagged = inner.units.some((u) => !u.artifact && u.mcid === undefined && !u.inner?.length);
+              summary.units = inner.units;
             }
           }
           if (!summary) break;
+          summary.occurrences++;
           const fm = mul(matrixOf(sc.ctx, xd.get(PDFName.of("Matrix"))), gs.ctm);
           const bb = lookup(sc.ctx, xd.get(PDFName.of("BBox")));
           let box: BBox;
@@ -385,28 +424,54 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
             fs: Math.round(summary.fs * Math.hypot(fm[2], fm[3]) * 10) / 10,
             inner: summary.mcids.length ? summary.mcids : undefined,
             innerUntagged: summary.untagged,
+            objectRef: raw instanceof PDFRef ? raw.toString() : key,
+            invocation: `${key}@${i}`,
           });
+          const outer = current();
+          for (const inner of summary.units) {
+            const transform = (bbox: BBox) => rectBox(fm, bbox[0], bbox[1], bbox[2], bbox[3]);
+            units.push({ ...inner, start: i, end: i, bbox: transform(inner.bbox), fs: Math.round(inner.fs * Math.hypot(fm[2], fm[3]) * 10) / 10,
+              mcid: inner.mcid ?? outer.mcid, artifact: inner.artifact || outer.artifact, artifactAt: inner.artifact ? undefined : outer.artifactAt, artifactClass: inner.artifactClass ?? outer.artifactClass,
+              markedContent: [...(outer.markedContent ?? []), ...(inner.markedContent ?? [])], objectRef: raw instanceof PDFRef ? raw.toString() : key,
+              invocation: `${key}@${i}`,
+              chars: inner.chars?.map((char) => ({ ...char, bbox: transform(char.bbox) })),
+              textSource: inner.textSource ? { ...inner.textSource, matrix: mul(inner.textSource.matrix, fm) } : undefined });
+          }
         }
         break;
       }
       case "BMC":
-        mc.push({ tag: args[0]?.t === "name" ? args[0].v : "", artifact: args[0]?.t === "name" && args[0].v === "Artifact" });
+        mc.push({ tag: args[0]?.t === "name" ? args[0].v : "", artifact: args[0]?.t === "name" && args[0].v === "Artifact", classification: "Artifact", at: i });
         break;
       case "BDC": {
         const tag = args[0]?.t === "name" ? args[0].v : "";
         let mcid: number | undefined;
+        let actualText: string | undefined;
+        let alt: string | undefined;
         const props = args[1];
+        let propOperand: Operand | undefined;
         if (props?.t === "dict") {
           const v = dictGet(props, "MCID");
           if (v?.t === "num") mcid = v.v;
+          actualText = propertyText(props, "ActualText");
+          alt = propertyText(props, "Alt");
+          propOperand = props;
         } else if (props?.t === "name") {
           const pd = dict(sc.ctx, properties?.get(PDFName.of(props.v)));
           const v = pd?.get(PDFName.of("MCID"));
           if (v instanceof PDFNumber) mcid = v.asNumber();
+          actualText = pdfText(pd?.get(PDFName.of("ActualText")));
+          alt = pdfText(pd?.get(PDFName.of("Alt")));
+          const typeName = pd?.get(PDFName.of("Type"));
+          const subtypeName = pd?.get(PDFName.of("Subtype"));
+          const entries: Array<[string, Operand]> = [];
+          if (typeName instanceof PDFName) entries.push(["Type", { t: "name", v: typeName.decodeText() }]);
+          if (subtypeName instanceof PDFName) entries.push(["Subtype", { t: "name", v: subtypeName.decodeText() }]);
+          if (entries.length) propOperand = { t: "dict", v: entries };
         }
         const artifact = tag === "Artifact";
         if (artifact) mcid = undefined;
-        mc.push({ tag, mcid, artifact });
+        mc.push({ tag, mcid, artifact, actualText, alt, classification: artifact ? artifactClass(propOperand) : undefined, at: i });
         if (mcid !== undefined) {
           const info = mcids.get(mcid);
           if (info) info.ops.push(i);
@@ -420,5 +485,8 @@ export function scanOps(ops: Op[], resources: PDFDict | undefined, sc: ScanConte
         break;
     }
   }
+  const placements = new Map<string, number>();
+  for (const unit of units) if (unit.kind === "form" && unit.objectRef) placements.set(unit.objectRef, (placements.get(unit.objectRef) ?? 0) + 1);
+  for (const unit of units) if (unit.objectRef && (placements.get(unit.objectRef) ?? 0) > 1) unit.shared = true;
   return { units, mcids, maxMcid };
 }

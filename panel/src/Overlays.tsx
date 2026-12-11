@@ -139,7 +139,7 @@ export function Help({ engine, state }: { engine: Engine; state: EngineState }) 
             {state.hostKind === "app" ? (
               <>
                 These work on the page and in the panel. File: <kbd>Ctrl+O</kbd> open, <kbd>Ctrl+S</kbd> save, <kbd>Ctrl+Shift+S</kbd> save as,{" "}
-                <kbd>Ctrl+=</kbd>/<kbd>Ctrl+-</kbd> zoom. <kbd>Esc</kbd> closes.
+                <kbd>Ctrl+=</kbd>/<kbd>Ctrl+-</kbd> or <kbd>Ctrl</kbd>+scroll zoom. <kbd>Esc</kbd> closes.
               </>
             ) : (
               <>

@@ -165,6 +165,9 @@ export function buildDemoTree(): { tree: TagNode[]; boxes: DemoBox[] } {
 function demoMeta(): DocMeta {
   return {
     title: "",
+    author: "",
+    subject: "",
+    keywords: "",
     lang: "",
     displayDocTitle: false,
     marked: true,
@@ -210,7 +213,7 @@ export class DemoHost implements Host {
   private nextToken = 1;
   private artifacts = new Map<number, ArtifactRecord>();
   private batchTimer: ReturnType<typeof setTimeout> | null = null;
-  settings = { sharedFolder: "" };
+  settings: { sharedFolder: string; tagDisplay: { mappedRoles: boolean; pageNumbers: boolean; inlineDescriptions: boolean }; theme: "light" | "dark" | "system" } = { sharedFolder: "", tagDisplay: { mappedRoles: false, pageNumbers: false, inlineDescriptions: false }, theme: "light" };
 
   constructor() {
     const { tree, boxes } = buildDemoTree();
@@ -467,6 +470,24 @@ export class DemoHost implements Host {
         doneTree(true, undefined, { id });
         break;
       }
+      case "createStructureTag": {
+        const type = String(msg.type);
+        const parent = Number(msg.parent ?? 0);
+        const before = Number(msg.before ?? 0);
+        const ids = (msg.ids as number[]) ?? [];
+        const idx = indexTree(this.state.tree);
+        if (parent !== ROOT && !idx.byId.has(parent)) return doneTree(false, "Parent tag not found");
+        if (ids.some((id) => (idx.parent.get(id) ?? ROOT) !== parent)) return doneTree(false, "Tags to wrap must share a parent");
+        if (before && (idx.parent.get(before) ?? ROOT) !== parent) return doneTree(false, "Sibling is not a child of the parent");
+        const id = this.nextId++;
+        const node: TagNode = { id, t: type };
+        if (this.state.meta.roleMap[type]) node.s = this.state.meta.roleMap[type];
+        this.insertAt(node, parent, before);
+        for (const x of ids) this.state.tree = applyMove(this.state.tree, x, { parent: id, before: 0 });
+        this.finish();
+        doneTree(true, undefined, { result: { code: "Success", message: `${type} created`, createdTagId: id } });
+        break;
+      }
       case "unwrap": {
         const id = Number(msg.id);
         const idx = indexTree(this.state.tree);
@@ -483,7 +504,10 @@ export class DemoHost implements Host {
         const id = Number(msg.id);
         const node = this.findNode(id);
         if (!node) return doneTree(false, "Tag not found");
-        if (node.k?.length || node.mc || node.ob) return doneTree(false, "Only empty tags can be deleted; unwrap (Shift+U) or artifact (A) instead");
+        const gone = new Set<number>();
+        const walk = (n: TagNode) => { gone.add(n.id); n.k?.forEach(walk); };
+        walk(node);
+        for (const b of this.state.boxes) if (gone.has(b.owner)) b.owner = 0;
         this.mapNodes((n) => (n.id === id ? null : n));
         this.finish();
         doneTree(true);
@@ -507,6 +531,9 @@ export class DemoHost implements Host {
       case "setMeta": {
         const m = this.state.meta;
         if (typeof msg.title === "string") m.title = msg.title;
+        if (typeof msg.author === "string") m.author = msg.author;
+        if (typeof msg.subject === "string") m.subject = msg.subject;
+        if (typeof msg.keywords === "string") m.keywords = msg.keywords;
         if (typeof msg.lang === "string") m.lang = msg.lang;
         if (typeof msg.displayDocTitle === "boolean") m.displayDocTitle = msg.displayDocTitle;
         if (typeof msg.marked === "boolean") m.marked = msg.marked;
@@ -622,8 +649,14 @@ export class DemoHost implements Host {
         done(true, [], undefined, { data: { folder: "C:\\Remediation\\Incoming" } });
         break;
       case "setSettings":
-        this.settings = { sharedFolder: String(msg.sharedFolder ?? "") };
+        this.settings = { ...this.settings, sharedFolder: String(msg.sharedFolder ?? "") };
         done(true);
+        break;
+      case "setTagDisplay":
+        this.settings.tagDisplay = { ...this.settings.tagDisplay, ...(msg.tagDisplay as Partial<typeof this.settings.tagDisplay>) };
+        break;
+      case "setTheme":
+        this.settings.theme = msg.theme === "dark" || msg.theme === "system" ? msg.theme : "light";
         break;
       case "batch":
         this.runBatch(Number(req));

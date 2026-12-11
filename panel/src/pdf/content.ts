@@ -3,13 +3,13 @@
  * range they came from, so untouched operators are written back byte for byte.
  */
 
-export type Operand =
+export type Operand = (
   | { t: "num"; v: number }
   | { t: "name"; v: string }
   | { t: "str"; b: Uint8Array; hex?: boolean }
   | { t: "arr"; v: Operand[] }
   | { t: "dict"; v: Array<[string, Operand]> }
-  | { t: "kw"; v: string };
+  | { t: "kw"; v: string }) & { src?: [number, number] };
 
 export interface Op {
   op: string;
@@ -168,9 +168,10 @@ class Lexer {
           this.i++;
           break;
         }
+        const start = this.i;
         const v = this.value(depth + 1);
         if (v === null) break;
-        items.push(typeof v === "string" ? { t: "kw", v } : v);
+        items.push(typeof v === "string" ? { t: "kw", v, src: [start, this.i] } : { ...v, src: [start, this.i] });
       }
       return { t: "arr", v: items };
     }
@@ -329,17 +330,54 @@ export function serializeContent(ops: Op[], source: Uint8Array): Uint8Array {
 export const num = (v: number): Operand => ({ t: "num", v });
 export const nameOp = (v: string): Operand => ({ t: "name", v });
 
-/** `/Tag <</MCID n>> BDC` */
-export function bdcMcid(tag: string, mcid: number): Op {
-  return { op: "BDC", args: [nameOp(tag), { t: "dict", v: [["MCID", num(mcid)]] }] };
+/** PDF text string, UTF-16BE with a BOM, for ActualText and other Unicode properties. */
+export function utf16Operand(text: string): Operand {
+  const units = [0xfe, 0xff];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    units.push(c >> 8, c & 0xff);
+  }
+  return { t: "str", b: Uint8Array.from(units), hex: true };
 }
 
-/** `/Artifact BMC`, or `/Artifact <</Type /Pagination>> BDC` with a subtype. */
+/** `/Tag <</MCID n>> BDC` */
+export function bdcMcid(tag: string, mcid: number, extra: Array<[string, Operand]> = []): Op {
+  return { op: "BDC", args: [nameOp(tag), { t: "dict", v: [["MCID", num(mcid)], ...extra] }] };
+}
+
+const ARTIFACT_CLASS: Record<string, { type?: string; subtype?: string }> = {
+  Layout: { type: "Layout" },
+  Background: { type: "Background" },
+  Pagination: { type: "Pagination" },
+  Header: { type: "Pagination", subtype: "Header" },
+  Footer: { type: "Pagination", subtype: "Footer" },
+  Watermark: { type: "Pagination", subtype: "Watermark" },
+  "Page Number": { type: "Pagination", subtype: "PageNum" },
+  Page: { type: "Page" },
+};
+
+/** `/Artifact BMC`, or `/Artifact << /Type ... /Subtype ... >> BDC`. */
 export function artifactOp(subtype: string): Op {
-  if (!subtype || subtype === "Artifact") return { op: "BMC", args: [nameOp("Artifact")] };
-  const entries: Array<[string, Operand]> = [["Type", nameOp(subtype === "Header" || subtype === "Footer" ? "Pagination" : subtype)]];
-  if (subtype === "Header" || subtype === "Footer") entries.push(["Subtype", nameOp(subtype)]);
+  const mapped = ARTIFACT_CLASS[subtype];
+  if (!mapped?.type) return { op: "BMC", args: [nameOp("Artifact")] };
+  const entries: Array<[string, Operand]> = [["Type", nameOp(mapped.type)]];
+  if (mapped.subtype) entries.push(["Subtype", nameOp(mapped.subtype)]);
   return { op: "BDC", args: [nameOp("Artifact"), { t: "dict", v: entries }] };
+}
+
+/** User-facing classification for an artifact property dictionary. */
+export function artifactClass(operand: Operand | undefined): string {
+  if (!operand || operand.t !== "dict") return "Artifact";
+  const type = dictGet(operand, "Type");
+  const subtype = dictGet(operand, "Subtype");
+  const typeName = type?.t === "name" ? type.v : "";
+  const subtypeName = subtype?.t === "name" ? subtype.v : "";
+  if (typeName === "Pagination" && subtypeName === "Header") return "Header";
+  if (typeName === "Pagination" && subtypeName === "Footer") return "Footer";
+  if (typeName === "Pagination" && subtypeName === "Watermark") return "Watermark";
+  if (typeName === "Pagination" && (subtypeName === "PageNum" || subtypeName === "PageNumber")) return "Page Number";
+  if (typeName === "Pagination" && !subtypeName) return "Pagination";
+  return typeName || "Artifact";
 }
 
 export const EMC: Op = { op: "EMC", args: [] };

@@ -1,0 +1,7 @@
+version=1.30.4
+platform=windows
+arch=x86_64
+mainClass=org.verapdf.apps.GreenfieldCliWrapper
+jar=cli-1.30.4.jar
+jre=17.0.21.1+2
+packaging=jpackage

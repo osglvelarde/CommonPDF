@@ -51,7 +51,7 @@ export function roleMapMenuTypes(roleMap: Record<string, string> | undefined, us
 
 export function insertReason(c: RibbonContext): string | null {
   if (!c.open) return "Open a PDF first";
-  if (c.view !== "content" || c.contentPaths === 0) return "Select untagged content to insert a tag";
+  if (c.contentPaths === 0) return "Select untagged content to insert a tag";
   return null;
 }
 

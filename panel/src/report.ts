@@ -1,6 +1,7 @@
 import { issuesFor, manualItemsFor, PROFILES, RULES, type Issue, type ManualStatus, type ProfileId } from "./checks";
 import { describeChord, allActions, type Keymap } from "./keymap";
 import { STANDARD_TYPES, type DocMeta, type TreeIndex } from "./model";
+import { veraSummary, type VeraRun } from "./verapdf";
 
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -30,6 +31,7 @@ export interface ReportInput {
   version: string;
   reviewer?: string;
   date?: Date;
+  vera?: VeraRun | null;
 }
 
 function tagLabel(idx: TreeIndex, id: number): string {
@@ -88,11 +90,18 @@ export function buildReport(r: ReportInput): string {
       return `<tr><td class="${res.status}">${label}</td><td><b>${esc(m.title)}</b><div class="sub">${esc(m.how)}</div>${res.note ? `<div>Note: ${esc(res.note)}</div>` : ""}</td><td>${esc(refs)}</td></tr>`;
     })
     .join("");
+  const vera = r.vera;
+  const veraCounts = veraSummary(vera ?? null);
+  const veraRows = vera?.findings.map((finding) => `<tr><td class="${finding.status === "failed" ? "fail" : finding.status === "passed" ? "pass" : "na"}">${esc(finding.status === "notApplicable" ? "Not applicable" : finding.status)}</td><td>PDF/UA-${finding.profile === "ua1" ? "1" : "2"}</td><td>${esc(finding.clause ? `${finding.clause} · ${finding.test}` : finding.test)}</td><td>${esc(finding.description)}</td></tr>`).join("") ?? "";
+  const veraSection = !vera ? `<p class="sub">veraPDF has not been run for this document revision.</p>` : vera.error ? `<p class="fail">veraPDF could not run: ${esc(vera.error)}</p>` : `<p class="${veraCounts.failed ? "fail" : "pass"}"><b>${veraCounts.failed ? "Unresolved" : "Solved"}</b>: ${veraCounts.failed} failed assertion(s) across PDF/UA-1 and PDF/UA-2.</p><p class="sub">Validated ${esc(vera.ranAt)} in ${vera.elapsedMs} ms.</p><table><thead><tr><th>Status</th><th>Profile</th><th>Test</th><th>Description</th></tr></thead><tbody>${veraRows}</tbody></table>`;
 
   const m = r.meta;
   const metaRows = m
     ? [
         ["Title", m.title || "—"],
+        ["Author", m.author || "—"],
+        ["Subject", m.subject || "—"],
+        ["Keywords", m.keywords || "—"],
         ["Show title in window bar", m.displayDocTitle ? "Yes" : "No"],
         ["Language", m.lang || "—"],
         ["Tagged (MarkInfo)", m.marked ? "Yes" : "No"],
@@ -119,8 +128,10 @@ export function buildReport(r: ReportInput): string {
 ${metaRows ? `<h2>Document</h2><table>${metaRows}</table>` : ""}
 <h2>Automatic checks</h2>
 ${rows ? `<table><thead><tr><th>Severity</th><th>Issue</th><th>Reference</th><th>Count</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="pass">No automatic issues for this profile.</p>`}
-<h2>Manual checks</h2>
-<table><thead><tr><th>Result</th><th>Check</th><th>Reference</th></tr></thead><tbody>${manualRows}</tbody></table>
+ <h2>Manual checks</h2>
+ <table><thead><tr><th>Result</th><th>Check</th><th>Reference</th></tr></thead><tbody>${manualRows}</tbody></table>
+ <h2>veraPDF validation</h2>
+ ${veraSection}
 <p class="sub">Automatic checks cover what software can verify. A document conforms only when the manual checks also pass.</p>
 </body></html>`;
 }

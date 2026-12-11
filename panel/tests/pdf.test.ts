@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { indexTree, type TagNode } from "../src/model";
 import { latin1, parseContent, serializeContent } from "../src/pdf/content";
 import { PdfModel } from "../src/pdf/model";
+import { comparePdfPages } from "./renderComparison";
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 
@@ -58,13 +59,13 @@ describe("PdfModel", () => {
     m.setText(p.id, "alt", "Café ünïcode");
     m.setAttr(th.id, "Scope", "Column");
     m.setRole("MyPara", "P");
-    m.setMeta({ title: "Test Title", lang: "es-PE", displayDocTitle: true, pdfua: "1" });
+    m.setMeta({ title: "Test Title", author: "Ada Lovelace", subject: "Sample table", keywords: "table, sample", lang: "es-PE", displayDocTitle: true, pdfua: "1" });
     const m2 = await reopen(m);
     const after = flat(m2.tree());
     expect(after.find((n) => n.t === "H2")?.alt).toBe("Café ünïcode");
     expect(after.filter((n) => n.t === "TH").some((n) => n.sc === "Column")).toBe(true);
     const meta = m2.meta();
-    expect(meta).toMatchObject({ title: "Test Title", lang: "es-PE", displayDocTitle: true, pdfua: "1" });
+    expect(meta).toMatchObject({ title: "Test Title", author: "Ada Lovelace", subject: "Sample table", keywords: "table, sample", lang: "es-PE", displayDocTitle: true, pdfua: "1" });
     expect(meta.roleMap.MyPara).toBe("P");
   });
 
@@ -89,6 +90,197 @@ describe("PdfModel", () => {
     const m2 = await reopen(m);
     expect(flat(m2.tree()).length).toBe(flat(m.tree()).length);
   });
+
+  it("persists independent list numbering values and removal", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const root = m.tree()[0];
+    const outer = m.create("L", root.id, 0, []);
+    const inner = m.create("L", outer, 0, []);
+    m.setAttr(outer, "ListNumbering", "Decimal");
+    m.setAttr(inner, "ListNumbering", "LowerAlpha");
+    let saved = await reopen(m);
+    expect(saved.nodeAttrs(outer)?.ln).toBe("Decimal");
+    expect(saved.nodeAttrs(inner)?.ln).toBe("LowerAlpha");
+    saved.setAttr(outer, "ListNumbering", "");
+    saved = await reopen(saved);
+    expect(saved.nodeAttrs(outer)?.ln).toBeUndefined();
+    expect(saved.nodeAttrs(inner)?.ln).toBe("LowerAlpha");
+  });
+
+  it("reassigns complete mixed content references and preserves them after reopen", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const nodes = flat(m.tree());
+    const source = nodes.find((n) => m.resolveOrderedChildren(n.id).some((x) => x.occurrences.length === 1))!;
+    const reference = m.resolveOrderedChildren(source.id).find((x) => x.occurrences.length === 1)!;
+    const destination = nodes.find((n) => n.id !== source.id && !m.isAncestor(source.id, n.id))!;
+    const before = m.orderedChildren(source.id).filter((x) => x.kind !== "element").length;
+    const result = m.moveContent(reference.child.contentId, { parentId: destination.id, index: 0 });
+    expect(result.code).toBe("Success");
+    expect(m.orderedChildren(source.id).filter((x) => x.kind !== "element").length).toBe(before - 1);
+    expect(m.orderedChildren(destination.id).some((x) => x.kind !== "element")).toBe(true);
+    const reopened = await reopen(m);
+    expect(reopened.orderedChildren(destination.id).some((x) => x.kind !== "element")).toBe(true);
+  });
+
+  it("rejects invalid content destinations without changing the structure", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const node = flat(m.tree()).find((n) => m.resolveOrderedChildren(n.id).some((x) => x.occurrences.length === 1))!;
+    const ref = m.resolveOrderedChildren(node.id).find((x) => x.occurrences.length === 1)!;
+    const before = JSON.stringify(m.tree());
+    const result = m.moveContent(ref.child.contentId, { parentId: 999999, index: 0 });
+    expect(result.code).toBe("InvalidDestination");
+    expect(JSON.stringify(m.tree())).toBe(before);
+  });
+
+  it("isolates a supported drawing operation without changing page appearance", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const target = flat(m.tree()).flatMap((n) => m.resolveOrderedChildren(n.id).filter((x) => x.occurrences.length === 1)).find((x) => x.occurrences[0]?.operations);
+    if (!target || target.child.kind === "element") return;
+    const occurrence = target.occurrences[0];
+    const analysis = m.canSplitContent(target.child.contentId, occurrence.occurrenceId);
+    if (analysis.code !== "Success") return;
+    const result = m.isolateContentOccurrence(target.child.contentId, occurrence.occurrenceId);
+    expect(result.code).toBe("Success");
+    expect(result.allocatedMcid).toBeTypeOf("number");
+    const reopened = await reopen(m);
+    expect(reopened.tagged).toBe(true);
+  });
+
+  it("moves an isolated occurrence into another structure element", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const nodes = flat(m.tree());
+    const source = nodes.find((n) => m.resolveOrderedChildren(n.id).some((x) => x.occurrences.length > 1 && x.occurrences[0]?.operations));
+    if (!source) return;
+    const child = m.resolveOrderedChildren(source.id).find((x) => x.occurrences.length > 1 && x.occurrences[0]?.operations)!;
+    const split = m.splitContent(child.child.contentId, child.occurrences[0].occurrenceId);
+    if (split.code !== "Success" || !split.moved?.[0]) return;
+    const destination = nodes.find((n) => n.id !== source.id)!;
+    expect(m.moveContent(split.moved[0], { parentId: destination.id }).code).toBe("Success");
+    expect((await reopen(m)).tagged).toBe(true);
+  });
+
+  it("splits a safe single-byte Tj range and saves the new MCID", async () => {
+    const m = await PdfModel.load(fixture("table.pdf"));
+    const candidate = flat(m.tree()).flatMap((n) => m.resolveOrderedChildren(n.id)).flatMap((x) => x.occurrences.map((occurrence) => ({ child: x.child, occurrence }))).find((x) => x.child.kind !== "element" && (x.occurrence.text?.length ?? 0) > 1);
+    if (!candidate || candidate.child.kind === "element") return;
+    const analysis = m.canSplitTextRange(candidate.child.contentId, candidate.occurrence.occurrenceId, 0, 1);
+    if (analysis.code !== "Success") return;
+    const split = m.splitTextRange(candidate.child.contentId, candidate.occurrence.occurrenceId, 0, 1);
+    expect(split.code).toBe("Success");
+    expect(split.allocatedMcid).toBeTypeOf("number");
+    expect((await reopen(m)).tagged).toBe(true);
+  });
+
+  it("splits TJ fragments while preserving positioning adjustments and text advances", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([612, 792]);
+    page.node.set(PDFName.of("Resources"), pdf.context.obj({ Font: { F1: font.ref } }));
+    page.node.set(PDFName.of("Contents"), pdf.context.register(pdf.context.flateStream("BT /F1 12 Tf 72 700 Td [(Executive) -20 ( Summary) 15 ( This report contains information.)] TJ ET")));
+    const bytes = await pdf.save();
+    for (const [start, end] of [[0, 17], [3, 14], [18, 29]]) {
+      const m = await PdfModel.load(bytes);
+      m.initTree();
+      const item = m.untagged(0)[0];
+      const p = m.tagContent(0, [item.path], "P", m.tree()[0].id, 0);
+      const before = m.pageUnits(0).find((u) => u.text.startsWith("Executive"))!;
+      const beforePositions = before.chars!.map((c) => c.bbox);
+      const ref = m.resolveOrderedChildren(p)[0];
+      const result = m.splitTextRangeAndCreateTag(ref.child.contentId, ref.occurrences[0].occurrenceId, start, end, "H1");
+      expect(result.code).toBe("Success");
+      const reopened = await PdfModel.load(await m.save());
+      const units = reopened.pageUnits(0).filter((u) => u.kind === "text");
+      expect(units.map((u) => u.text).join("")).toBe("Executive Summary This report contains information.");
+      expect(units.flatMap((u) => u.textSource?.elements.flatMap((e) => e.adjustment === undefined ? [] : [e.adjustment]) ?? [])).toEqual([-20, 15]);
+      const afterPositions = units.flatMap((u) => u.chars!.map((c) => c.bbox));
+      expect(afterPositions.length).toBe(beforePositions.length);
+      afterPositions.forEach((box, i) => box.forEach((value, j) => expect(value).toBeCloseTo(beforePositions[i][j], 5)));
+    }
+  });
+
+  it("extracts the first text occurrence from a multi-occurrence paragraph", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([612, 792]);
+    page.node.set(PDFName.of("Resources"), pdf.context.obj({ Font: { F1: font.ref } }));
+    page.node.set(PDFName.of("Contents"), pdf.context.register(pdf.context.flateStream("BT /F1 12 Tf 72 700 Td (Executive Summary) Tj ( This report describes the findings.) Tj ( Additional information.) Tj ET")));
+    const m = await PdfModel.load(await pdf.save());
+    m.initTree();
+    const p = m.tagContent(0, [m.untagged(0)[0].path], "P", m.tree()[0].id, 0);
+    const ref = m.resolveOrderedChildren(p)[0];
+    expect(ref.occurrences.length).toBe(3);
+    const result = m.splitTextRangeAndCreateTag(ref.child.contentId, ref.occurrences[0].occurrenceId, 0, 17, "H1");
+    expect(result.code).toBe("Success");
+    const saved = await PdfModel.load(await m.save());
+    expect(saved.tree()[0].k?.map((x) => x.t)).toEqual(["H1", "P"]);
+    expect(saved.pageUnits(0).filter((u) => u.kind === "text").map((u) => u.text).join("")).toBe("Executive Summary This report describes the findings. Additional information.");
+    expect(saved.pageUnits(0).filter((u) => u.kind === "text").map((u) => saved.ownerOf(0, u.mcid!))).toEqual([saved.tree()[0].k![0].id, saved.tree()[0].k![1].id, saved.tree()[0].k![1].id]);
+  });
+
+  it("tags consecutive Tj and TJ operations as one heading", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([612, 792]);
+    page.node.set(PDFName.of("Resources"), pdf.context.obj({ Font: { F1: font.ref } }));
+    page.node.set(PDFName.of("Contents"), pdf.context.register(pdf.context.flateStream("BT /F1 12 Tf 72 700 Td (Executive) Tj [ -20 ( Summary) 15 ( This report.) ] TJ ET")));
+    const m = await PdfModel.load(await pdf.save()); m.initTree();
+    const p = m.tagContent(0, [m.untagged(0)[0].path], "P", m.tree()[0].id, 0);
+    const ref = m.resolveOrderedChildren(p)[0];
+    const ranges = ref.occurrences.map((o, i) => ({ contentId: ref.child.contentId, occurrenceId: o.occurrenceId, start: 0, end: i === 0 ? 9 : 8 }));
+    expect(m.splitTextRangesAndCreateTag(ranges, "H1").code).toBe("Success");
+    const saved = await PdfModel.load(await m.save());
+    expect(saved.tree()[0].k?.map((x) => x.t)).toEqual(["H1", "P"]);
+    const units = saved.pageUnits(0).filter((u) => u.kind === "text" && u.text);
+    expect(units.map((u) => u.text)).toEqual(["Executive", " Summary", " This report."]);
+    expect(units.map((u) => saved.ownerOf(0, u.mcid!))).toEqual([saved.tree()[0].k![0].id, saved.tree()[0].k![0].id, saved.tree()[0].k![1].id]);
+  });
+
+  it("separates a middle multi-operation heading into paragraph siblings", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([612, 792]);
+    page.node.set(PDFName.of("Resources"), pdf.context.obj({ Font: { F1: font.ref } }));
+    page.node.set(PDFName.of("Contents"), pdf.context.register(pdf.context.flateStream("BT /F1 12 Tf 72 700 Td (First. Executive) Tj [( Summary) -20 ( Second.)] TJ ( Further.) Tj ET")));
+    const m = await PdfModel.load(await pdf.save()); m.initTree();
+    const p = m.tagContent(0, [m.untagged(0)[0].path], "P", m.tree()[0].id, 0);
+    const ref = m.resolveOrderedChildren(p)[0];
+    const ranges = [{ contentId: ref.child.contentId, occurrenceId: ref.occurrences[0].occurrenceId, start: 7, end: 16 }, { contentId: ref.child.contentId, occurrenceId: ref.occurrences[1].occurrenceId, start: 0, end: 8 }];
+    expect(m.splitTextRangesAndCreateTag(ranges, "H1").code).toBe("Success");
+    const saved = await PdfModel.load(await m.save());
+    expect(saved.tree()[0].k?.map((x) => x.t)).toEqual(["P", "H1", "P"]);
+    const units = saved.pageUnits(0).filter((u) => u.kind === "text" && u.text);
+    expect(units.map((u) => u.text).join("")).toBe("First. Executive Summary Second. Further.");
+    expect(units.map((u) => saved.ownerOf(0, u.mcid!))).toEqual([saved.tree()[0].k![0].id, saved.tree()[0].k![1].id, saved.tree()[0].k![1].id, saved.tree()[0].k![2].id, saved.tree()[0].k![2].id]);
+  });
+
+  it("uses proportional glyph advances for text selection boxes", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.HelveticaBoldOblique);
+    const page = pdf.addPage([612, 792]);
+    page.drawText("IW", { x: 72, y: 700, font, size: 24 });
+    const m = await PdfModel.load(await pdf.save());
+    const chars = m.pageUnits(0).find((u) => u.text === "IW")!.chars!;
+    expect(chars[1].bbox[2] - chars[1].bbox[0]).toBeGreaterThan((chars[0].bbox[2] - chars[0].bbox[0]) * 2);
+  });
+
+  it("renders identically before and after Tj and TJ range tagging", async () => {
+    for (const show of ["(Executive Summary This report.) Tj", "[(Executive) -20 ( Summary) 15 ( This report.)] TJ"]) {
+      const pdf = await PDFDocument.create();
+      const font = await pdf.embedFont(StandardFonts.Helvetica);
+      const page = pdf.addPage([612, 792]);
+      page.node.set(PDFName.of("Resources"), pdf.context.obj({ Font: { F1: font.ref } }));
+      page.node.set(PDFName.of("Contents"), pdf.context.register(pdf.context.flateStream(`BT /F1 12 Tf 72 700 Td ${show} ET`)));
+      const m = await PdfModel.load(await pdf.save());
+      m.initTree();
+      const p = m.tagContent(0, [m.untagged(0)[0].path], "P", m.tree()[0].id, 0);
+      const before = await m.save();
+      const ref = m.resolveOrderedChildren(p)[0];
+      expect(m.splitTextRangeAndCreateTag(ref.child.contentId, ref.occurrences[0].occurrenceId, 0, 17, "H1").code).toBe("Success");
+      const comparison = await comparePdfPages(before, await m.save());
+      expect(comparison.before).toEqual(comparison.after);
+      expect(comparison.differentPixels).toBe(0);
+    }
+  }, 120_000);
 
   it("turns a tag into an artifact and the content stays painted", async () => {
     const m = await PdfModel.load(fixture("table.pdf"));

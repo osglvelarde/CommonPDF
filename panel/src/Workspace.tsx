@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { BulkView } from "./BulkView";
 import { ContentView } from "./ContentView";
 import { BookmarksSection, DocumentView } from "./DocumentView";
-import type { Engine, EngineState, ViewId } from "./engine";
+import type { Engine, EngineState, UserPrompt, ViewId } from "./engine";
 import type { PdfHost } from "./pdf/host";
 import { useRemediationKeys } from "./Panel";
 import { Help, Palette } from "./Overlays";
@@ -11,6 +11,7 @@ import { Properties, focusTree } from "./Properties";
 import { ReportView } from "./ReportView";
 import { SearchBar, TagsView } from "./TagsView";
 import { TableEditor } from "./TableEditor";
+import { VeraPdfView } from "./VeraPdfView";
 import { useEngine } from "./useEngine";
 import {
   TOOL_LABEL,
@@ -28,6 +29,7 @@ import {
   placeBeside,
   raiseFloat,
   resizeFloat,
+  resizeBottom,
   resizeSide,
   resizeStack,
   reveal,
@@ -52,6 +54,8 @@ function toolFor(view: ViewId, section: string | null): ToolId | null {
       return "document";
     case "table":
       return "table";
+    case "verapdf":
+      return "verapdf";
     case "report":
       return "results";
     case "bulk":
@@ -75,6 +79,8 @@ function focusOf(id: ToolId): { view: ViewId; section: string | null } {
       return { view: "report", section: "results" };
     case "table":
       return { view: "table", section: null };
+    case "verapdf":
+      return { view: "verapdf", section: null };
     case "document":
       return { view: "document", section: "meta" };
     case "bulk":
@@ -284,7 +290,7 @@ export function Workspace({
     >
       <div className="workspace-row">
       {layout.left && (
-        <Column side="left" column={layout.left} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={layout.lastActive} />
+        <Column side="left" column={layout.left} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={layout.lastActive} engine={engine} state={state} />
       )}
       {layout.left && (
         <div
@@ -299,7 +305,42 @@ export function Workspace({
           onPointerDown={(e) => dragSplit(e, "left", layoutRef, commit)}
         />
       )}
-      <div className="workspace-center">{center}</div>
+      <div className="workspace-center">
+        <div className="workspace-center-page">{center}</div>
+        {layout.bottom && (
+          <>
+            <div
+              className="dock-split h"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={`Resize ${TOOL_LABEL[layout.bottom.tool]}`}
+              tabIndex={0}
+              data-dock-chrome
+              data-testid="splitter-bottom"
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                e.preventDefault();
+                commit(resizeBottom(layout, layout.bottom!.height + (e.key === "ArrowUp" ? 24 : -24)));
+              }}
+              onPointerDown={(e) => dragBottom(e, layoutRef, commit)}
+            />
+            <div className="dock-bottom" style={{ height: layout.bottom.height }} data-group={layout.bottom.tool}>
+              <GroupFrame
+                group={{ id: "bottom", tabs: [layout.bottom.tool], active: layout.bottom.tool, size: 1 }}
+                layout={layout}
+                menu={menu}
+                setMenu={setMenu}
+                startDrag={startDrag}
+                attachSlot={attachSlot}
+                commit={commit}
+                active={layout.lastActive}
+                engine={engine}
+                state={state}
+              />
+            </div>
+          </>
+        )}
+      </div>
       {layout.right && (
         <div
           className="dock-split"
@@ -314,7 +355,7 @@ export function Workspace({
         />
       )}
       {layout.right && (
-        <Column side="right" column={layout.right} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={layout.lastActive} />
+        <Column side="right" column={layout.right} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={layout.lastActive} engine={engine} state={state} />
       )}
       </div>
       {layout.floats.map((f) => (
@@ -334,6 +375,8 @@ export function Workspace({
             attachSlot={attachSlot}
             commit={commit}
             active={layout.lastActive}
+            engine={engine}
+            state={state}
           />
           <button
             type="button"
@@ -347,6 +390,7 @@ export function Workspace({
       {preview && <div className="dock-preview" data-testid="dock-preview" style={preview} />}
       <div ref={parkRef} hidden />
       {opened.map((id) => createPortal(<ToolBody id={id} engine={engine} state={state} />, slotFor(id), id))}
+      {state.prompt && <PromptDialog engine={engine} prompt={state.prompt} />}
       <footer className="status" role="status" aria-live="polite" data-testid="status">
         <button type="button" className="icon" onClick={() => engine.run("refresh")} title="Reload tag tree (F5)" aria-label="Reload tag tree">
           {"\u21BB"}
@@ -356,6 +400,8 @@ export function Workspace({
         </button>
         <span className={state.status?.kind === "error" ? "err" : ""}>{state.status?.text ?? "Ready · press ? for shortcuts"}</span>
         <span className="spacer" />
+        {(state.cutSelection.length || state.contentCutSelection.length) > 0 && <span>{state.cutSelection.length + state.contentCutSelection.length} elements ready to paste</span>}
+        {engine.selectionSummary() && <span>{engine.selectionSummary()}</span>}
         {state.status?.ms !== undefined && <span className="ms">{state.status.ms} ms</span>}
         <span className="ver">v{state.version}</span>
       </footer>
@@ -375,6 +421,8 @@ function Column({
   attachSlot,
   commit,
   active,
+  engine,
+  state,
 }: {
   side: "left" | "right";
   column: Side;
@@ -385,6 +433,8 @@ function Column({
   attachSlot: (id: ToolId) => (el: HTMLDivElement | null) => void;
   commit: (next: WorkspaceLayout, focus?: ToolId) => void;
   active: ToolId | null;
+  engine: Engine;
+  state: EngineState;
 }) {
   return (
     <div className="dock-column" style={{ width: column.width }} data-testid={`dock-${side}`}>
@@ -403,7 +453,7 @@ function Column({
               onPointerDown={(e) => dragStack(e, side, index - 1, layout, commit)}
             />
           )}
-          <GroupFrame group={group} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={active} />
+          <GroupFrame group={group} layout={layout} menu={menu} setMenu={setMenu} startDrag={startDrag} attachSlot={attachSlot} commit={commit} active={active} engine={engine} state={state} />
         </div>
       ))}
     </div>
@@ -419,6 +469,8 @@ function GroupFrame({
   attachSlot,
   commit,
   active,
+  engine,
+  state,
 }: {
   group: Group;
   layout: WorkspaceLayout;
@@ -428,6 +480,8 @@ function GroupFrame({
   attachSlot: (id: ToolId) => (el: HTMLDivElement | null) => void;
   commit: (next: WorkspaceLayout, focus?: ToolId) => void;
   active: ToolId | null;
+  engine: Engine;
+  state: EngineState;
 }) {
   const id = group.active;
   return (
@@ -489,23 +543,40 @@ function GroupFrame({
         >
           ×
         </button>
-        {menu === id && <PanelMenu id={id} layout={layout} commit={commit} close={() => setMenu(null)} />}
+        {menu === id && <PanelMenu id={id} layout={layout} commit={commit} close={() => setMenu(null)} engine={engine} state={state} />}
       </div>
       <div className="dock-body" data-dock-body tabIndex={-1} ref={attachSlot(id)} />
     </section>
   );
 }
 
-function PanelMenu({ id, layout, commit, close }: { id: ToolId; layout: WorkspaceLayout; commit: (next: WorkspaceLayout, focus?: ToolId) => void; close: () => void }) {
+function PanelMenu({ id, layout, commit, close, engine, state }: { id: ToolId; layout: WorkspaceLayout; commit: (next: WorkspaceLayout, focus?: ToolId) => void; close: () => void; engine: Engine; state: EngineState }) {
   const others = openTools(layout).filter((tool) => tool !== id);
   const docked = others.filter((tool) => !layout.floats.some((f) => f.id === tool));
-  const items: Array<{ label: string; run: () => WorkspaceLayout }> = [
-    { label: "Dock Left", run: () => dock(layout, id, "left") },
-    { label: "Dock Right", run: () => dock(layout, id, "right") },
-    { label: "Float", run: () => floatTool(layout, id, (layout.left?.width ?? 0) + 32, 32) },
-    ...docked.map((tool) => ({ label: `Place Below ${TOOL_LABEL[tool]}`, run: () => placeBeside(layout, id, tool, "below") })),
-    ...others.map((tool) => ({ label: `Group as Tab With ${TOOL_LABEL[tool]}`, run: () => groupWith(layout, id, tool) })),
-    { label: "Close", run: () => closeTool(layout, id) },
+  const items: Array<{ label: string; checked?: boolean; run: () => void }> = [
+    ...(id === "tags"
+      ? [
+          { label: "Show mapped roles", checked: state.settings.tagDisplay.mappedRoles, run: () => engine.setTagDisplay({ mappedRoles: !state.settings.tagDisplay.mappedRoles }) },
+          { label: "Show page numbers", checked: state.settings.tagDisplay.pageNumbers, run: () => engine.setTagDisplay({ pageNumbers: !state.settings.tagDisplay.pageNumbers }) },
+          { label: "Show inline descriptions", checked: state.settings.tagDisplay.inlineDescriptions, run: () => engine.setTagDisplay({ inlineDescriptions: !state.settings.tagDisplay.inlineDescriptions }) },
+          { label: "Show Content Nodes", checked: state.settings.tagDisplay.contentNodes, run: () => engine.setTagDisplay({ contentNodes: !state.settings.tagDisplay.contentNodes }) },
+          { label: "Show Text Content", checked: state.settings.tagDisplay.textContent, run: () => engine.setTagDisplay({ textContent: !state.settings.tagDisplay.textContent }) },
+          { label: "Show Graphics Content", checked: state.settings.tagDisplay.graphicsContent, run: () => engine.setTagDisplay({ graphicsContent: !state.settings.tagDisplay.graphicsContent }) },
+          { label: "Show Object References", checked: state.settings.tagDisplay.objectReferences, run: () => engine.setTagDisplay({ objectReferences: !state.settings.tagDisplay.objectReferences }) },
+          { label: "Show MCID Values", checked: state.settings.tagDisplay.mcidValues, run: () => engine.setTagDisplay({ mcidValues: !state.settings.tagDisplay.mcidValues }) },
+          { label: "Show Content Types", checked: state.settings.tagDisplay.contentTypes, run: () => engine.setTagDisplay({ contentTypes: !state.settings.tagDisplay.contentTypes }) },
+          { label: "Expand All", run: () => engine.expandAll() },
+          { label: "Collapse All", run: () => engine.collapseAll() },
+          { label: "Expand Selected Branch", run: () => engine.expandBranch() },
+          { label: "Collapse Selected Branch", run: () => engine.collapseBranch() },
+        ]
+      : []),
+    { label: "Dock Left", run: () => commit(dock(layout, id, "left"), id) },
+    { label: "Dock Right", run: () => commit(dock(layout, id, "right"), id) },
+    { label: "Float", run: () => commit(floatTool(layout, id, (layout.left?.width ?? 0) + 32, 32), id) },
+    ...docked.map((tool) => ({ label: `Place Below ${TOOL_LABEL[tool]}`, run: () => commit(placeBeside(layout, id, tool, "below"), id) })),
+    ...others.map((tool) => ({ label: `Group as Tab With ${TOOL_LABEL[tool]}`, run: () => commit(groupWith(layout, id, tool), id) })),
+    { label: "Close", run: () => { commit(closeTool(layout, id)); document.querySelector<HTMLElement>("[data-testid=pageview]")?.focus(); } },
   ];
   const [cursor, setCursor] = useState(0);
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -520,12 +591,13 @@ function PanelMenu({ id, layout, commit, close }: { id: ToolId; layout: Workspac
   }, [close]);
   const choose = (index: number) => {
     const item = items[index];
-    close();
     if (!item) return;
-    if (item.label === "Close") {
-      commit(item.run());
-      document.querySelector<HTMLElement>("[data-testid=pageview]")?.focus();
-    } else commit(item.run(), id);
+    if (item.checked !== undefined) {
+      item.run();
+      return;
+    }
+    close();
+    item.run();
   };
   return (
     <div
@@ -554,7 +626,8 @@ function PanelMenu({ id, layout, commit, close }: { id: ToolId; layout: Workspac
         <button
           type="button"
           key={item.label}
-          role="menuitem"
+          role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+          aria-checked={item.checked}
           ref={(el) => {
             refs.current[index] = el;
           }}
@@ -604,6 +677,8 @@ function ToolBody({ id, engine, state }: { id: ToolId; engine: Engine; state: En
       );
     case "table":
       return <TableEditor engine={engine} state={state} />;
+    case "verapdf":
+      return <VeraPdfView engine={engine} state={state} />;
     case "document":
       return <DocumentView engine={engine} state={state} bookmarks={false} />;
     case "bulk":
@@ -654,6 +729,19 @@ function moveFloatBy(layout: WorkspaceLayout, id: ToolId, dx: number, dy: number
     ...layout,
     floats: layout.floats.map((item) => (item.id === id ? { ...item, x: item.x + dx, y: item.y + dy } : item)),
   };
+}
+
+function dragBottom(e: React.PointerEvent, layoutRef: React.MutableRefObject<WorkspaceLayout>, commit: (next: WorkspaceLayout) => void) {
+  e.preventDefault();
+  const startY = e.clientY;
+  const startH = layoutRef.current.bottom?.height ?? 340;
+  const move = (ev: PointerEvent) => commit(resizeBottom(layoutRef.current, startH + (startY - ev.clientY)));
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
 }
 
 function dragSplit(e: React.PointerEvent, side: "left" | "right", layoutRef: React.MutableRefObject<WorkspaceLayout>, commit: (next: WorkspaceLayout) => void) {
@@ -708,6 +796,27 @@ function previewRect(drop: Drop, root: HTMLElement | null): { left: number; top:
     width: r.width,
     height: band,
   };
+}
+
+function PromptDialog({ engine, prompt }: { engine: Engine; prompt: UserPrompt }) {
+  const [fields, setFields] = useState<Record<string, string>>(() => Object.fromEntries((prompt.fields ?? []).map((field) => [field.id, field.value])));
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <div className="move-dialog" role="dialog" aria-modal="true" aria-label={prompt.title} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); engine.resolvePrompt(false); } }}>
+        <h2>{prompt.title}</h2>
+        <p>{prompt.message}</p>
+        {prompt.fields?.map((field) => (
+          <label key={field.id}>{field.label}
+            <textarea rows={3} value={fields[field.id] ?? ""} onChange={(event) => setFields((current) => ({ ...current, [field.id]: event.target.value }))} onKeyDown={(event) => event.stopPropagation()} />
+          </label>
+        ))}
+        <div className="dialog-actions">
+          <button type="button" onClick={() => engine.resolvePrompt(true, fields)}>{prompt.confirmLabel}</button>
+          <button type="button" onClick={() => engine.resolvePrompt(false)}>{prompt.cancelLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function resetWorkspace(host: PdfHost, apply: (layout: WorkspaceLayout) => void) {

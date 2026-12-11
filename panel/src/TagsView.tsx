@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Engine, EngineState } from "./engine";
 import { describeChord } from "./keymap";
 import { effectiveType, type TagNode } from "./model";
+import { UntaggedTree } from "./UntaggedTree";
 import { Properties, focusTree } from "./Properties";
 import { TreeView } from "./TreeView";
 
@@ -108,11 +109,19 @@ export function TagsView({
   const errors = tagIssues.filter((i) => i.severity === "error").length;
   const warnings = tagIssues.length - errors;
   const nextIssueKey = engine.shortcutFor("nextIssue");
+  const untagged = state.tagPane === "untagged";
+  const untaggedCount = [...state.untagged.values()].reduce((sum, items) => sum + items.length, 0);
   return (
     <>
       {embedSearch && state.searchOpen && <SearchBar engine={engine} state={state} />}
-      <TreeView engine={engine} state={state} />
-      <div className="issues-bar" data-testid="issues-bar">
+      <div className="tree-tabs" role="tablist" aria-label="Tag panel">
+        <button type="button" role="tab" aria-selected={!untagged} onClick={() => engine.setTagPane("tags")}>Tags</button>
+        <button type="button" role="tab" aria-selected={untagged} data-testid="untagged-tab" onClick={() => engine.setTagPane("untagged")}>
+          Untagged{untaggedCount ? ` (${untaggedCount})` : ""}
+        </button>
+      </div>
+      {untagged ? <UntaggedTree engine={engine} state={state} /> : <TreeView engine={engine} state={state} />}
+      {!untagged && <div className="issues-bar" data-testid="issues-bar">
         {tagIssues.length ? (
           <>
             <span className="count error">
@@ -133,8 +142,8 @@ export function TagsView({
         <span className="hint">
           {nextIssueKey && <kbd>{describeChord(nextIssueKey)}</kbd>} next issue
         </span>
-      </div>
-      {showProperties && <Properties engine={engine} state={state} />}
+      </div>}
+      {showProperties && !untagged && <Properties engine={engine} state={state} />}
     </>
   );
 }

@@ -12,7 +12,9 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const items: UntaggedItem[] | undefined = state.untagged.get(page);
+  const scannedItems: UntaggedItem[] | undefined = state.untagged.get(page);
+  const artifacts = useMemo(() => scannedItems?.filter((item) => item.status === "artifact") ?? [], [scannedItems]);
+  const items = useMemo(() => scannedItems?.filter((item) => item.status !== "artifact") ?? [], [scannedItems]);
 
   useEffect(() => {
     let live = true;
@@ -117,13 +119,13 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
           {"\u203A"}
         </button>
         <span className="spacer" />
-        <span className="sub">{loading ? "Scanning…" : `${items?.length ?? 0} untagged`}</span>
+         <span className="sub">{loading ? "Scanning…" : `${items?.length ?? 0} untagged · ${artifacts.length} artifacts`}</span>
       </div>
       <div className="content-body">
         <div
           className="content-list"
           role="listbox"
-          aria-label="Untagged content"
+           aria-label="Untagged content and artifacts"
           aria-multiselectable="true"
           aria-activedescendant={items?.length ? `uc-${cursor}` : undefined}
           tabIndex={0}
@@ -131,8 +133,8 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
           onKeyDown={onKey}
           data-testid="content-list"
         >
-          {items?.length ? (
-            items.map((it, i) => (
+           {items?.length || artifacts.length ? (
+             items.map((it, i) => (
               <div
                 key={it.path.join(".")}
                 id={`uc-${i}`}
@@ -150,7 +152,11 @@ export function ContentView({ engine, state }: { engine: Engine; state: EngineSt
                 <span className="preview">{it.text || (it.kind === "path" ? "line / shape" : "")}</span>
                 {it.y !== undefined && <span className="pg">{it.y < 0.1 ? "top" : it.y > 0.88 ? "bottom" : ""}</span>}
               </div>
-            ))
+             )).concat(artifacts.map((it) => (
+               <div key={`artifact-${it.path.join(".")}`} role="option" aria-selected={false} className="uc artifact-row" title="Artifact: excluded from untagged content by default">
+                 <span className="kind">Artifact</span><span className="preview">{it.text || (it.kind === "path" ? "line / shape" : KIND_LABEL[it.kind] ?? it.kind)}</span><span className="pg">{it.artifactType ?? "Layout"}</span>
+               </div>
+             )))
           ) : (
             <div className="empty-state">{loading ? "Scanning the page…" : "Everything on this page is tagged or marked as an artifact."}</div>
           )}

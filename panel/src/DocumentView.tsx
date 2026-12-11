@@ -107,10 +107,22 @@ export function DocumentView({ engine, state, bookmarks = true }: { engine: Engi
       )}
 
       <section data-section="meta">
-        <h3>Document</h3>
+        <h3>Metadata</h3>
         <label className="row-field">
           <span>Title</span>
           <CommitInput label="Title" value={m.title} onCommit={(v) => void engine.setMeta({ title: v })} testId="meta-title" placeholder="Required" />
+        </label>
+        <label className="row-field">
+          <span>Author</span>
+          <CommitInput label="Author" value={m.author} onCommit={(v) => void engine.setMeta({ author: v })} testId="meta-author" placeholder="Person or organization" />
+        </label>
+        <label className="row-field">
+          <span>Subject</span>
+          <CommitInput label="Subject" value={m.subject} onCommit={(v) => void engine.setMeta({ subject: v })} testId="meta-subject" placeholder="What this document is about" />
+        </label>
+        <label className="row-field">
+          <span>Keywords</span>
+          <CommitInput label="Keywords" value={m.keywords} onCommit={(v) => void engine.setMeta({ keywords: v })} testId="meta-keywords" placeholder="Comma-separated" />
         </label>
         <label className="row-field">
           <span>Language</span>

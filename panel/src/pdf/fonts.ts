@@ -1,5 +1,6 @@
 import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from "pdf-lib";
 import { latin1 } from "./content";
+import { Encodings, Font, FontNames } from "@pdf-lib/standard-fonts";
 
 export interface FontModel {
   name: string;
@@ -7,13 +8,18 @@ export interface FontModel {
   embedded: boolean;
   /** Splits a show-string into character codes. */
   codes(b: Uint8Array): number[];
-  /** Glyph width in 1/1000 text space units. */
+  glyphs(b: Uint8Array): Array<{ code: number; cid: number; glyphId?: number; unicode: string; byteStart: number; byteEnd: number; width: number }>;
+  /** Glyph width in 1/1000 text space units. For CID fonts this is addressed by CID. */
   width(code: number): number;
+  /** Vertical advance in 1/1000 text space units, addressed by CID. */
+  vwidth?(cid: number): number;
   unicode(code: number): string;
   ascent: number;
   descent: number;
   /** True when code 32 is a single-byte space (word spacing applies). */
   singleByte: boolean;
+  vertical: boolean;
+  encoding: string;
 }
 
 /** WinAnsiEncoding code points 0x80–0x9F; the rest of the range is Latin-1. */
@@ -92,15 +98,20 @@ function hexToUtf16(h: string): string {
 
 export interface CMapInfo {
   map: Map<number, string>;
+  /** Character code to CID, from cidchar and cidrange. */
+  cids: Map<number, number>;
   /** Byte lengths allowed by the codespace ranges. */
   lengths: Set<number>;
+  ranges: Array<{ length: number; low: number; high: number }>;
 }
 
 export function parseCMap(text: string): CMapInfo {
   const map = new Map<number, string>();
+  const cids = new Map<number, number>();
   const lengths = new Set<number>();
+  const ranges: CMapInfo["ranges"] = [];
   for (const block of text.matchAll(/begincodespacerange([\s\S]*?)endcodespacerange/g))
-    for (const m of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) lengths.add(Math.ceil(m[1].length / 2));
+    for (const m of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) { const length = Math.ceil(m[1].length / 2); lengths.add(length); ranges.push({ length, low: hexToNum(m[1]), high: hexToNum(m[2]) }); }
   for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
     for (const m of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>/g)) map.set(hexToNum(m[1]), hexToUtf16(m[2]));
   for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
@@ -118,7 +129,32 @@ export function parseCMap(text: string): CMapInfo {
       }
     }
   }
-  return { map, lengths };
+  for (const block of text.matchAll(/begincidchar([\s\S]*?)endcidchar/g))
+    for (const m of block[1].matchAll(/<([0-9A-Fa-f]+)>\s+(\d+)/g)) cids.set(hexToNum(m[1]), Number(m[2]));
+  for (const block of text.matchAll(/begincidrange([\s\S]*?)endcidrange/g))
+    for (const m of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s+(\d+)/g)) {
+      const lo = hexToNum(m[1]);
+      const hi = Math.min(hexToNum(m[2]), lo + 65535);
+      const dst = Number(m[3]);
+      for (let c = lo; c <= hi; c++) cids.set(c, dst + (c - lo));
+    }
+  return { map, cids, lengths, ranges };
+}
+
+function decodeCodes(bytes: Uint8Array, lengths: Set<number>, ranges: CMapInfo["ranges"]): Array<{ code: number; start: number; end: number }> {
+  const choices = [...lengths].sort((a, b) => a - b);
+  const out: Array<{ code: number; start: number; end: number }> = [];
+  for (let start = 0; start < bytes.length; ) {
+    let chosen: { code: number; start: number; end: number } | undefined;
+    for (const length of choices) {
+      if (start + length > bytes.length) continue;
+      let code = 0; for (let j = 0; j < length; j++) code = code * 256 + bytes[start + j];
+      if (!ranges.length || ranges.some((r) => r.length === length && code >= r.low && code <= r.high)) { chosen = { code, start, end: start + length }; break; }
+    }
+    chosen ??= { code: bytes[start], start, end: start + 1 };
+    out.push(chosen); start = chosen.end;
+  }
+  return out;
 }
 
 function dictOf(ctx: PDFContext, o: PDFObject | undefined): PDFDict | undefined {
@@ -150,11 +186,14 @@ export function loadFont(ctx: PDFContext, fontObj: PDFObject | undefined): FontM
     subtype: "",
     embedded: false,
     codes: (b) => Array.from(b),
+    glyphs: (b) => Array.from(b, (code, byteStart) => ({ code, cid: code, unicode: winAnsi(code), byteStart, byteEnd: byteStart + 1, width: 500 })),
     width: () => 500,
     unicode: winAnsi,
     ascent: 800,
     descent: -200,
     singleByte: true,
+    vertical: false,
+    encoding: "WinAnsi",
   };
   if (!font) return fallback;
   const subtype = nameOf(ctx, font.get(PDFName.of("Subtype")));
@@ -187,41 +226,57 @@ export function loadFont(ctx: PDFContext, fontObj: PDFObject | undefined): FontM
     const enc = font.get(PDFName.of("Encoding"));
     let lengths = new Set<number>([2]);
     const encCMap = enc instanceof PDFName ? null : streamBytes(ctx, enc);
-    if (encCMap) {
-      const info = parseCMap(latin1(encCMap));
-      if (info.lengths.size) lengths = info.lengths;
-    } else if (!(enc instanceof PDFName && /^Identity-/.test(enc.decodeText())) && cmap?.lengths.size) lengths = cmap.lengths;
+    const encInfo = encCMap ? parseCMap(latin1(encCMap)) : null;
+    if (encInfo?.lengths.size) lengths = encInfo.lengths;
+    else if (!(enc instanceof PDFName && /^Identity-/.test(enc.decodeText())) && cmap?.lengths.size) lengths = cmap.lengths;
     const single = lengths.size === 1 && lengths.has(1);
+    const ranges = encInfo?.ranges.length ? encInfo.ranges : cmap?.ranges ?? [];
+    const decode = (b: Uint8Array) => decodeCodes(b, lengths, ranges);
+    const unicode = (c: number) => cmap?.map.get(c) ?? "";
+    const cidOf = (code: number) => encInfo?.cids.get(code) ?? code;
+    const gidSrc = desc?.get(PDFName.of("CIDToGIDMap"));
+    const gidBytes = gidSrc instanceof PDFName ? null : streamBytes(ctx, gidSrc);
+    const gid = (cid: number) => {
+      if (gidSrc instanceof PDFName && gidSrc.decodeText() === "Identity") return cid;
+      if (!gidBytes || cid < 0 || cid * 2 + 1 >= gidBytes.length) return undefined;
+      return gidBytes[cid * 2] * 256 + gidBytes[cid * 2 + 1];
+    };
+    const vwidths = new Map<number, number>();
+    const w2 = arrOf(ctx, desc?.get(PDFName.of("W2")));
+    if (w2) {
+      const items = w2.asArray().map((x) => (x instanceof PDFRef ? ctx.lookup(x) : x));
+      for (let k = 0; k < items.length; ) {
+        const first = num(items[k]);
+        const next = items[k + 1];
+        if (next instanceof PDFArray) {
+          const values = next.asArray();
+          for (let j = 0; j + 2 < values.length; j += 3) vwidths.set(first + j / 3, num(values[j] instanceof PDFRef ? ctx.lookup(values[j]) : values[j]));
+          k += 2;
+        } else {
+          const last = num(next);
+          const width = num(items[k + 2]);
+          for (let c = first; c <= last && c - first < 65536; c++) vwidths.set(c, width);
+          k += 5;
+        }
+      }
+    }
     return {
       name: baseFont,
       subtype,
       embedded: isEmbedded(ctx, fd),
-      codes: (b) => {
-        if (single) return Array.from(b);
-        const out: number[] = [];
-        if (lengths.size === 1) {
-          const n = [...lengths][0];
-          for (let k = 0; k + n - 1 < b.length; k += n) {
-            let c = 0;
-            for (let j = 0; j < n; j++) c = c * 256 + b[k + j];
-            out.push(c);
-          }
-          return out;
-        }
-        for (let k = 0; k < b.length; ) {
-          const n = b[k] < 0x80 && lengths.has(1) ? 1 : 2;
-          let c = 0;
-          for (let j = 0; j < n && k + j < b.length; j++) c = c * 256 + b[k + j];
-          out.push(c);
-          k += n;
-        }
-        return out;
-      },
+      codes: (b) => decode(b).map((x) => x.code),
+      glyphs: (b) => decode(b).map((x) => {
+        const cid = cidOf(x.code);
+        return { code: x.code, cid, glyphId: gid(cid), unicode: unicode(x.code), byteStart: x.start, byteEnd: x.end, width: widths.get(cid) ?? dw };
+      }),
       width: (c) => widths.get(c) ?? dw,
-      unicode: (c) => cmap?.map.get(c) ?? "",
+      vwidth: (c) => vwidths.get(c) ?? widths.get(c) ?? dw,
+      unicode,
       ascent: num(fd?.get(PDFName.of("Ascent")), 800) || 800,
       descent: num(fd?.get(PDFName.of("Descent")), -200) || -200,
       singleByte: single,
+      vertical: (enc instanceof PDFName && /-V$/.test(enc.decodeText())) || vwidths.size > 0,
+      encoding: `${enc instanceof PDFName ? enc.decodeText() : "Custom CMap"}${nameOf(ctx, desc?.get(PDFName.of("Subtype"))) ? ` / ${nameOf(ctx, desc?.get(PDFName.of("Subtype")))}` : ""}`,
     };
   }
 
@@ -231,6 +286,7 @@ export function loadFont(ctx: PDFContext, fontObj: PDFObject | undefined): FontM
   const widths = widthsArr ? widthsArr.asArray().map((x) => num(x instanceof PDFRef ? ctx.lookup(x) : x)) : null;
   const missing = num(fd?.get(PDFName.of("MissingWidth")), 0);
   const std = Object.entries(STD_WIDTH).find(([k]) => baseFont.includes(k))?.[1] ?? 500;
+  const standardFont = Object.values(FontNames).includes(baseFont as FontNames) ? Font.load(baseFont as FontNames) : null;
   let scale = 1;
   if (subtype === "Type3") {
     const fm = arrOf(ctx, font.get(PDFName.of("FontMatrix")));
@@ -248,18 +304,26 @@ export function loadFont(ctx: PDFContext, fontObj: PDFObject | undefined): FontM
       else if (v instanceof PDFName) diffs.set(code++, glyphToUnicode(v.decodeText()));
     }
   }
+  const unicode = (c: number) => cmap?.map.get(c) ?? diffs.get(c) ?? winAnsi(c);
+  const width = (c: number) => {
+    const w = widths?.[c - first];
+    const cp = unicode(c).codePointAt(0);
+    const glyph = cp !== undefined && Encodings.WinAnsi.canEncodeUnicodeCodePoint(cp) ? Encodings.WinAnsi.encodeUnicodeCodePoint(cp).name : "";
+    const standardWidth = standardFont?.getWidthOfGlyph(glyph);
+    return (w !== undefined ? w : missing || standardWidth || std) * scale;
+  };
   return {
     name: baseFont,
     subtype,
     embedded: subtype === "Type3" || isEmbedded(ctx, fd),
     codes: (b) => Array.from(b),
-    width: (c) => {
-      const w = widths?.[c - first];
-      return (w !== undefined && w > 0 ? w : missing || (widths ? missing || std : std)) * scale;
-    },
-    unicode: (c) => cmap?.map.get(c) ?? diffs.get(c) ?? winAnsi(c),
+    glyphs: (b) => Array.from(b, (code, byteStart) => ({ code, cid: code, unicode: unicode(code), byteStart, byteEnd: byteStart + 1, width: width(code) })),
+    width,
+    unicode,
     ascent: num(fd?.get(PDFName.of("Ascent")), 800) || 800,
     descent: num(fd?.get(PDFName.of("Descent")), -200) || -200,
     singleByte: true,
+    vertical: false,
+    encoding: nameOf(ctx, encObj) || (encDict ? "Custom" : "WinAnsi"),
   };
 }

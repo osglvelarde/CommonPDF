@@ -24,7 +24,7 @@ const GLOBAL_ACTIONS = new Set([
 export function useRemediationKeys(engine: Engine) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (engine.state.overlay || e.defaultPrevented) return;
+      if (engine.state.overlay || engine.state.prompt || e.defaultPrevented) return;
       const chord = chordFromEvent(e);
       if (!chord) return;
       const action = engine.state.keymap.bindings[chord];
@@ -118,7 +118,7 @@ export function Panel({ engine }: { engine: Engine }) {
         <button
           className={`icon${state.orderOverlay ? " on" : ""}`}
           onClick={() => engine.run("readingOrder")}
-          title="Reading-order numbers on the page (O)"
+          title="Reading-order numbers for the current page (O)"
           aria-label="Reading-order numbers"
           aria-pressed={state.orderOverlay}
           data-testid="order-toggle"

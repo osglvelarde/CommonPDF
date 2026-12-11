@@ -1,3 +1,4 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { acrobatHost, webviewApi } from "./bridge";
 import { DemoShell } from "./DemoShell";
@@ -10,6 +11,29 @@ const params = new URLSearchParams(location.search);
 const api = webviewApi();
 const root = createRoot(document.getElementById("root")!);
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    const app = (window as unknown as { __app?: { native?: { log(text: string): void } } }).__app;
+    app?.native?.log(`React render failure: ${error.message}\n${info.componentStack ?? ""}`);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <main style={{ fontFamily: "Segoe UI, sans-serif", padding: 24, maxWidth: 720 }}>
+      <h1>iAccessiblePDF could not render this view</h1>
+      <p>The document is still on disk. Reload the application view and try again.</p>
+      <button type="button" onClick={() => location.reload()}>Reload application</button>
+      <details><summary>Technical details</summary><pre style={{ whiteSpace: "pre-wrap" }}>{this.state.error.message}</pre></details>
+    </main>;
+  }
+}
+
 async function startApp() {
   const [{ AppShell }, { PdfHost }, { createNative }] = await Promise.all([import("./AppShell"), import("./pdf/host"), import("./native")]);
   const native = createNative();
@@ -20,7 +44,7 @@ async function startApp() {
   const engine = new Engine(host);
   (window as unknown as { __app: unknown }).__app = { host, engine, native };
   document.body.classList.add("app-body");
-  root.render(<AppShell engine={engine} host={host} />);
+  root.render(<AppErrorBoundary><AppShell engine={engine} host={host} /></AppErrorBoundary>);
   engine.start();
   if (startup.file) {
     try {

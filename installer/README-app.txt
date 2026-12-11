@@ -1,8 +1,8 @@
-CommonPDF - keyboard-first PDF accessibility remediation
-=========================================================
+iAccessiblePDF - keyboard-first PDF accessibility remediation
+==============================================================
 
-Start CommonPDF from the Start menu, or right-click a PDF and choose
-"Remediate with CommonPDF".
+Start iAccessiblePDF from the Start menu, or right-click a PDF and choose
+"Remediate with iAccessiblePDF".
 
 Files
   Ctrl+O          open a PDF
@@ -28,9 +28,9 @@ Where your data lives
 
 Limits of this version
   - Password-protected or encrypted PDFs must be unlocked first.
-  - CommonPDF does not auto-tag. Untagged files get an empty tag tree that you
+  - iAccessiblePDF does not auto-tag. Untagged files get an empty tag tree that you
     fill from the Content view (Alt+2).
-  - Page appearance is never changed: CommonPDF edits tags, artifacts,
+  - Page appearance is never changed: iAccessiblePDF edits tags, artifacts,
     metadata, bookmarks and form tooltips only.
 
 Updates

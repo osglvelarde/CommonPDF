@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
   !define OUTFILE "CommonPDF-Setup.exe"
 !endif
 
-!define PRODUCT "CommonPDF"
+!define PRODUCT "iAccessiblePDF"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CommonPDF"
 !define PROGID "CommonPDF.Document"
 !define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -47,12 +47,12 @@ Var NoAssoc
 !define MUI_UNICON "${ROOT}\app\native\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install ${PRODUCT} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "CommonPDF is a keyboard-first PDF accessibility remediation tool: fix tags, reading order, tables, alternate text and document settings, then check the file against PDF/UA, WCAG and Section 508.$\r$\n$\r$\nIt installs for your Windows account only and does not need administrator rights."
+!define MUI_WELCOMEPAGE_TEXT "iAccessiblePDF is a keyboard-first PDF accessibility remediation tool: fix tags, reading order, tables, alternate text and document settings, then check the file against PDF/UA, WCAG and Section 508.$\r$\n$\r$\nIt installs for your Windows account only and does not need administrator rights."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\CommonPDF.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Start CommonPDF"
+!define MUI_FINISHPAGE_RUN_TEXT "Start iAccessiblePDF"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\Keyboard cheat sheet.html"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the printable keyboard cheat sheet"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
@@ -112,8 +112,8 @@ Function WaitForApp
   retry:
     FindWindow $0 "CommonPDFWindow"
     ${If} $0 <> 0
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "CommonPDF is running. Save your work and close it, then click Retry." /SD IDCANCEL IDRETRY retry
-      Abort "Installation cancelled: CommonPDF is running."
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "iAccessiblePDF is running. Save your work and close it, then click Retry." /SD IDCANCEL IDRETRY retry
+      Abort "Installation cancelled: iAccessiblePDF is running."
     ${EndIf}
 FunctionEnd
 
@@ -124,6 +124,9 @@ Section "CommonPDF" SecMain
   SetOverwrite on
   File "${ROOT}\build\app\CommonPDF.exe"
   File "${ROOT}\build\app\WebView2Loader.dll"
+  SetOutPath "$INSTDIR\verapdf"
+  File /r "${ROOT}\build\app\verapdf\*.*"
+  SetOutPath "$INSTDIR"
   File "/oname=Keyboard cheat sheet.html" "${ROOT}\panel\dist\cheat-sheet.html"
   File "/oname=README.txt" "${ROOT}\installer\README-app.txt"
   SetOutPath "$INSTDIR\ui"
@@ -142,8 +145,10 @@ Section "CommonPDF" SecMain
   ${EndIf}
 
   WriteUninstaller "$INSTDIR\Uninstall CommonPDF.exe"
-  CreateShortCut "$SMPROGRAMS\CommonPDF.lnk" "$INSTDIR\CommonPDF.exe"
-  CreateShortCut "$DESKTOP\CommonPDF.lnk" "$INSTDIR\CommonPDF.exe"
+  Delete "$SMPROGRAMS\CommonPDF.lnk"
+  Delete "$DESKTOP\CommonPDF.lnk"
+  CreateShortCut "$SMPROGRAMS\iAccessiblePDF.lnk" "$INSTDIR\CommonPDF.exe"
+  CreateShortCut "$DESKTOP\iAccessiblePDF.lnk" "$INSTDIR\CommonPDF.exe"
 
   ; "Open with CommonPDF" for PDF files (does not take over the default PDF app).
   ${If} $NoAssoc != "1"
@@ -153,7 +158,7 @@ Section "CommonPDF" SecMain
     WriteRegStr HKCU "Software\Classes\.pdf\OpenWithProgids" "${PROGID}" ""
     WriteRegStr HKCU "Software\Classes\Applications\CommonPDF.exe\shell\open\command" "" '"$INSTDIR\CommonPDF.exe" "%1"'
     WriteRegStr HKCU "Software\Classes\Applications\CommonPDF.exe\SupportedTypes" ".pdf" ""
-    WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\CommonPDF" "" "Remediate with CommonPDF"
+    WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\CommonPDF" "" "Remediate with iAccessiblePDF"
     WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\CommonPDF" "Icon" '"$INSTDIR\CommonPDF.exe",0'
     WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\CommonPDF\command" "" '"$INSTDIR\CommonPDF.exe" "%1"'
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -193,7 +198,7 @@ SectionEnd
 Section "Uninstall"
   FindWindow $0 "CommonPDFWindow"
   ${If} $0 <> 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Close CommonPDF, then run the uninstaller again." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Close iAccessiblePDF, then run the uninstaller again." /SD IDOK
     Abort
   ${EndIf}
   Delete "$INSTDIR\CommonPDF.exe"
@@ -206,6 +211,8 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\CommonPDF.lnk"
   Delete "$DESKTOP\CommonPDF.lnk"
+  Delete "$SMPROGRAMS\iAccessiblePDF.lnk"
+  Delete "$DESKTOP\iAccessiblePDF.lnk"
   DeleteRegKey HKCU "Software\Classes\${PROGID}"
   DeleteRegValue HKCU "Software\Classes\.pdf\OpenWithProgids" "${PROGID}"
   DeleteRegKey HKCU "Software\Classes\Applications\CommonPDF.exe"

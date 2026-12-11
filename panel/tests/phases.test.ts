@@ -88,7 +88,7 @@ describe("structure edits", () => {
     expect(typeOf(engine, engine.state.idx.parent.get(a)!)).toBe("Div");
   });
 
-  it("unwraps a list, deletes only empty tags, and merges paragraphs", async () => {
+  it("unwraps a list, deletes a tag into untagged content, and merges paragraphs", async () => {
     const { host, engine } = await setup();
     const label = idByText(host, "1.");
     const li = engine.state.idx.parent.get(label)!;
@@ -102,8 +102,13 @@ describe("structure edits", () => {
     engine.selectOnly(li);
     engine.run("deleteTag");
     await flush();
-    expect(engine.state.idx.byId.has(li)).toBe(true);
-    expect(engine.state.status?.text).toMatch(/Shift\+U/);
+    await flush();
+    expect(engine.state.idx.byId.has(li)).toBe(false);
+    expect(engine.state.idx.byId.has(label)).toBe(false);
+    expect(host.state.boxes.find((b) => b.text === "1.")!.owner).toBe(0);
+    expect(engine.state.tagPane).toBe("tags");
+    expect(engine.state.focus).not.toBe(li);
+    expect(engine.state.status?.text).toMatch(/untagged/);
 
     const p1 = idByText(host, "Questions? Contact the eRA Service Desk.");
     const h3 = idByText(host, "Account types");
@@ -234,7 +239,7 @@ describe("checker", () => {
 
   it("filters issues and manual checks by profile", () => {
     const issues = runChecks(indexTree([node(1, "Figure")]), {
-      meta: { title: "", lang: "en-US", displayDocTitle: true, marked: true, suspects: false, pdfua: "", pages: 12, tabsMissing: [], untaggedAnnots: [], fields: [], bookmarks: 0, roleMap: {} },
+      meta: { title: "", author: "", subject: "", keywords: "", lang: "en-US", displayDocTitle: true, marked: true, suspects: false, pdfua: "", pages: 12, tabsMissing: [], untaggedAnnots: [], fields: [], bookmarks: 0, roleMap: {} },
       name: "My File.pdf",
     });
     const rules = (p: Parameters<typeof issuesFor>[1]) => issuesFor(issues, p).map((i) => i.rule);

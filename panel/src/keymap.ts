@@ -34,7 +34,40 @@ export const TAG_KEYS: Record<string, string> = {
   n: "Note",
 };
 
+/** File and editing chords that must not become tag shortcuts. */
+const RESERVED_CHORDS = new Set([
+  "ctrl+s", "ctrl+shift+s", "ctrl+o", "ctrl+w", "ctrl+0", "ctrl+p", "ctrl+f",
+  "ctrl+x", "ctrl+v", "ctrl+shift+v", "ctrl+z", "ctrl+y", "ctrl+shift+z", "ctrl+alt+t",
+  "ctrl+=", "ctrl++", "ctrl+-",
+]);
+
+/**
+ * Ctrl+key creates that tag as the parent of the selection.
+ * Ctrl+Shift+key changes the selected tag to that type.
+ * Keys that already include Shift (Lbl, TH, Sect) use Ctrl+Alt so they do not collide.
+ * Save, Find, and Promote keep Ctrl+S, Ctrl+F, and Ctrl+P.
+ */
+function tagShortcutBindings(): Record<string, ActionId> {
+  const out: Record<string, ActionId> = {};
+  const put = (chord: string, action: ActionId) => {
+    if (!RESERVED_CHORDS.has(chord)) out[chord] = action;
+  };
+  for (const [key, type] of Object.entries(TAG_KEYS)) {
+    const shifted = key.startsWith("shift+");
+    const base = shifted ? key.slice("shift+".length) : key;
+    put(shifted ? `ctrl+alt+${base}` : `ctrl+${base}`, `wrap:${type}`);
+    put(shifted ? `ctrl+alt+shift+${base}` : `ctrl+shift+${base}`, `convert:${type}`);
+  }
+  put("ctrl+7", "wrap:P");
+  put("ctrl+shift+7", "convert:P");
+  put("ctrl+alt+f", "wrap:Figure");
+  return out;
+}
+
 export const DEFAULT_BINDINGS: Record<string, ActionId> = {
+  "ctrl+x": "cut",
+  "ctrl+v": "pasteInside",
+  "ctrl+shift+v": "pasteAfter",
   j: "next",
   k: "prev",
   "shift+j": "extendNext",
@@ -63,6 +96,8 @@ export const DEFAULT_BINDINGS: Record<string, ActionId> = {
   "alt+down": "moveDown",
   "alt+left": "moveOut",
   "alt+right": "moveIn",
+  "alt+home": "moveBeginning",
+  "alt+end": "moveEnd",
   ".": "repeat",
   x: "nextIssue",
   "shift+x": "prevIssue",
@@ -74,14 +109,17 @@ export const DEFAULT_BINDINGS: Record<string, ActionId> = {
   f6: "focusPage",
   f5: "refresh",
   "ctrl+alt+t": "toggleTagMode",
+  "ctrl+p": "promote",
   up: "rowUp",
   down: "rowDown",
+  "shift+up": "extendRowUp",
+  "shift+down": "extendRowDown",
   left: "collapse",
   right: "expand",
   home: "first",
   end: "last",
   space: "toggleExpand",
-  ...Object.fromEntries(Object.entries(TAG_KEYS).map(([k, t]) => [k, `tag:${t}`])),
+  ...tagShortcutBindings(),
 };
 
 const BASE_ACTIONS: ActionInfo[] = [
@@ -92,9 +130,11 @@ const BASE_ACTIONS: ActionInfo[] = [
   { id: "parent", label: "Go to parent tag", group: "Navigate" },
   { id: "rowUp", label: "Previous visible row", group: "Navigate", panelOnly: true },
   { id: "rowDown", label: "Next visible row", group: "Navigate", panelOnly: true },
-  { id: "collapse", label: "Collapse / go to parent", group: "Navigate", panelOnly: true },
-  { id: "expand", label: "Expand / go to first child", group: "Navigate", panelOnly: true },
-  { id: "toggleExpand", label: "Expand or collapse", group: "Navigate", panelOnly: true },
+  { id: "extendRowUp", label: "Extend selection to the previous row", group: "Navigate", panelOnly: true },
+  { id: "extendRowDown", label: "Extend selection to the next row", group: "Navigate", panelOnly: true },
+  { id: "collapse", label: "Collapse one level / go to parent", group: "Navigate", panelOnly: true },
+  { id: "expand", label: "Expand one level / go to first child", group: "Navigate", panelOnly: true },
+  { id: "toggleExpand", label: "Expand or collapse one level", group: "Navigate", panelOnly: true },
   { id: "first", label: "First tag", group: "Navigate", panelOnly: true },
   { id: "last", label: "Last tag", group: "Navigate", panelOnly: true },
   { id: "editAlt", label: "Edit alternate text", group: "Edit" },
@@ -110,12 +150,43 @@ const BASE_ACTIONS: ActionInfo[] = [
   { id: "moveUp", label: "Move tag up", group: "Structure" },
   { id: "moveDown", label: "Move tag down", group: "Structure" },
   { id: "moveOut", label: "Move tag out of its parent", group: "Structure" },
+  { id: "promote", label: "Move selection up one level", group: "Structure" },
   { id: "moveIn", label: "Move tag into previous sibling", group: "Structure" },
+  { id: "moveBeginning", label: "Move tag to beginning", group: "Structure" },
+  { id: "moveEnd", label: "Move tag to end", group: "Structure" },
+  { id: "cut", label: "Cut selected tags", group: "Structure" },
+  { id: "pasteInside", label: "Paste inside selected tag", group: "Structure" },
+  { id: "pasteAfter", label: "Paste after selected tag", group: "Structure" },
   { id: "wrap", label: "Wrap selection in a new tag", group: "Structure" },
   { id: "unwrap", label: "Unwrap tag (keep its children)", group: "Structure" },
-  { id: "deleteTag", label: "Delete empty tag", group: "Structure" },
+  { id: "deleteTag", label: "Delete tag (content becomes untagged)", group: "Structure" },
   { id: "merge", label: "Merge selected tags into the first", group: "Structure" },
-  { id: "readingOrder", label: "Reading-order numbers on the page", group: "Check" },
+  { id: "findEmptyTags", label: "Find empty tags", group: "Check" },
+  { id: "expandAll", label: "Expand all tags", group: "Navigate" },
+  { id: "collapseAll", label: "Collapse all tags", group: "Navigate" },
+  { id: "expandBranch", label: "Expand selected branch", group: "Navigate" },
+  { id: "collapseBranch", label: "Collapse selected branch", group: "Navigate" },
+  { id: "moveContentUp", label: "Move content up", group: "Structure" },
+  { id: "moveContentDown", label: "Move content down", group: "Structure" },
+  { id: "moveContentBeginning", label: "Move content to beginning", group: "Structure" },
+  { id: "moveContentEnd", label: "Move content to end", group: "Structure" },
+  { id: "cutContent", label: "Cut selected content", group: "Structure" },
+  { id: "pasteContentBefore", label: "Paste content before", group: "Structure" },
+  { id: "pasteContentAfter", label: "Paste content after", group: "Structure" },
+  { id: "pasteContentInside", label: "Paste content inside", group: "Structure" },
+  { id: "locateOnPage", label: "Locate content on the page", group: "Navigate" },
+  { id: "selectParent", label: "Select parent tag", group: "Navigate" },
+  { id: "copyText", label: "Copy selected text", group: "Edit" },
+  { id: "clearSelection", label: "Clear selection", group: "Navigate" },
+  { id: "showProperties", label: "Show properties", group: "View" },
+  { id: "moveToTag", label: "Move content to tag", group: "Structure" },
+  { id: "untagArtifact", label: "Return artifact to untagged content", group: "Edit" },
+  { id: "addBookmark", label: "Create bookmark from selection", group: "Edit" },
+  { id: "isolateForm", label: "Isolate current Form occurrence", group: "Edit" },
+  { id: "removeEmptyTags", label: "Remove selected empty tags", group: "Structure" },
+  { id: "pasteBefore", label: "Paste before selected tag", group: "Structure" },
+  { id: "cancelCut", label: "Cancel pending cut", group: "Structure" },
+  { id: "readingOrder", label: "Reading-order numbers for the current page", group: "Check" },
   { id: "fullCheck", label: "Run full check", group: "Check" },
   { id: "saveReport", label: "Save accessibility report (HTML)", group: "Check" },
   { id: "search", label: "Find tags", group: "Navigate", panelOnly: true },
@@ -137,11 +208,16 @@ const BASE_ACTIONS: ActionInfo[] = [
 
 export function actionInfo(id: ActionId): ActionInfo | undefined {
   if (id.startsWith("tag:")) return { id, label: `Tag as ${id.slice(4)}`, group: "Tag" };
+  if (id.startsWith("wrap:")) return { id, label: `Create ${id.slice(5)} on top of the selection`, group: "Tag" };
+  if (id.startsWith("convert:")) return { id, label: `Convert to ${id.slice(8)}`, group: "Tag" };
+  if (id.startsWith("child:")) return { id, label: `Create child ${id.slice(6)}`, group: "Tag" };
+  if (id.startsWith("sibling:")) return { id, label: `Create sibling ${id.slice(8)}`, group: "Tag" };
+  if (id.startsWith("artifactTag:")) return { id, label: `Create ${id.slice(12)} from artifact`, group: "Tag" };
   return BASE_ACTIONS.find((a) => a.id === id);
 }
 
 export function allActions(tagTypes: readonly string[]): ActionInfo[] {
-  return [...BASE_ACTIONS, ...tagTypes.map((t) => actionInfo(`tag:${t}`)!)];
+  return [...BASE_ACTIONS, ...tagTypes.flatMap((t) => [actionInfo(`tag:${t}`)!, actionInfo(`wrap:${t}`)!, actionInfo(`convert:${t}`)!])];
 }
 
 export interface Keymap {
@@ -218,10 +294,11 @@ export function chordFromEvent(e: KeyLike): string {
   else if (/^F\d{1,2}$/.test(e.key)) base = e.key.toLowerCase();
   else if (e.key.length === 1) {
     const ch = e.key;
-    if (/[a-z]/i.test(ch)) base = ch.toLowerCase();
+    if (ctrl && e.code?.startsWith("Digit") && /^Digit\d$/.test(e.code)) base = e.code.slice(5);
+    else if (/[a-z]/i.test(ch)) base = ch.toLowerCase();
     else if (/[0-9]/.test(ch)) {
       base = ch;
-      shift = false;
+      if (!ctrl) shift = false;
     } else {
       if (ctrl && alt) {
         ctrl = false;
